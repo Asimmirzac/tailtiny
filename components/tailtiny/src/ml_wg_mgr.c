@@ -309,7 +309,14 @@ static void wg_netif_remove_on_tcpip(void *arg) {
 static void wg_netif_attach_on_tcpip(void *arg) {
     struct netif *netif = (struct netif *)arg;
 
-    /* Add to lwIP netif list (bypass netif_add which wants init callback) */
+    /* We attach an already initialized interface. Keep its lwIP index distinct
+     * so a socket bound to WireGuard cannot select another interface. */
+    for (unsigned index = 1; index < UINT8_MAX; ++index) {
+        if (!netif_get_by_index((u8_t)index)) {
+            netif->num = (u8_t)(index - 1);
+            break;
+        }
+    }
     netif->next = netif_list;
     netif_list = netif;
 

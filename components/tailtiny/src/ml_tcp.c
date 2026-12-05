@@ -15,6 +15,8 @@
 #include "esp_timer.h"
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
+#include "lwip/netif.h"
+#include <stdio.h>
 #include <string.h>
 
 static const char *TAG = "ml_tcp";
@@ -31,16 +33,25 @@ struct tailtiny_tcp_socket {
     bool connected;
 };
 
-static bool bind_vpn_source(int fd, uint32_t vpn_ip) {
-    if (vpn_ip == 0) {
+static bool bind_vpn_source(int fd, const tailtiny_t *ml) {
+    if (ml->vpn_ip == 0 || !ml->wg_netif) {
         ESP_LOGE(TAG, "Cannot open TCP socket without a VPN IP");
+        return false;
+    }
+
+    const struct netif *netif = ml->wg_netif;
+    struct ifreq interface = {0};
+    snprintf(interface.ifr_name, sizeof(interface.ifr_name), "%c%c%u",
+             netif->name[0], netif->name[1], (unsigned)netif->num);
+    if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, &interface, sizeof(interface)) != 0) {
+        ESP_LOGE(TAG, "Could not bind TCP socket to WireGuard: errno=%d", errno);
         return false;
     }
 
     struct sockaddr_in src = {
         .sin_family = AF_INET,
         .sin_port = 0,
-        .sin_addr.s_addr = htonl(vpn_ip),
+        .sin_addr.s_addr = htonl(ml->vpn_ip),
     };
     if (bind(fd, (struct sockaddr *)&src, sizeof(src)) != 0) {
         ESP_LOGE(TAG, "bind() to VPN IP failed: errno=%d", errno);
@@ -113,7 +124,7 @@ tailtiny_tcp_socket_t *tailtiny_tcp_connect(tailtiny_t *ml, uint32_t dest_ip,
     }
 
     /* An unbound socket could use the ordinary default route. */
-    if (!bind_vpn_source(fd, ml->vpn_ip)) {
+    if (!bind_vpn_source(fd, ml)) {
         close(fd);
         return NULL;
     }
@@ -169,7 +180,7 @@ tailtiny_tcp_socket_t *tailtiny_tcp_connect(tailtiny_t *ml, uint32_t dest_ip,
             fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             if (fd < 0) return NULL;
 
-            if (!bind_vpn_source(fd, ml->vpn_ip)) {
+            if (!bind_vpn_source(fd, ml)) {
                 close(fd);
                 return NULL;
             }
@@ -266,6 +277,10 @@ int tailtiny_tcp_recv(tailtiny_tcp_socket_t *sock, void *buffer, size_t len,
 
 bool tailtiny_tcp_is_connected(const tailtiny_tcp_socket_t *sock) {
     return sock && sock->connected && sock->fd >= 0;
+}
+
+int tailtiny_tcp_fd(const tailtiny_tcp_socket_t *sock) {
+    return tailtiny_tcp_is_connected(sock) ? sock->fd : -1;
 }
 
 void tailtiny_tcp_close(tailtiny_tcp_socket_t *sock) {
