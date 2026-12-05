@@ -379,6 +379,9 @@ int tailtiny_tcp_recv(tailtiny_tcp_socket_t *sock, void *buffer, size_t len,
  */
 bool tailtiny_tcp_is_connected(const tailtiny_tcp_socket_t *sock);
 
+/** Borrow the lwIP descriptor. The TailTiny socket retains ownership. */
+int tailtiny_tcp_fd(const tailtiny_tcp_socket_t *sock);
+
 /**
  * @brief Close TCP connection and free resources
  */

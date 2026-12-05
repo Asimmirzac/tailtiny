@@ -65,74 +65,44 @@ void ml_save_preferred_derp(tailtiny_t *ml) {
     nvs_close(nvs);
 }
 
+static esp_err_t load_keypair(nvs_handle_t nvs, const char *private_name, const char *public_name,
+                              uint8_t *private_key, uint8_t *public_key) {
+    size_t length = 32;
+    esp_err_t err = nvs_get_blob(nvs, private_name, private_key, &length);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        generate_keypair(private_key, public_key);
+        err = nvs_set_blob(nvs, private_name, private_key, 32);
+        return err == ESP_OK ? nvs_set_blob(nvs, public_name, public_key, 32) : err;
+    }
+    if (err != ESP_OK || length != 32) return err == ESP_OK ? ESP_ERR_INVALID_SIZE : err;
+    // Derive the public half from the confirmed private key. Older builds also
+    // stored it separately, so keep writing that field for downgrade support.
+    x25519_base(public_key, private_key, 1);
+    return ESP_OK;
+}
+
 static esp_err_t load_or_generate_keys(tailtiny_t *ml) {
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "NVS open failed (%d), generating ephemeral keys", err);
-        generate_keypair(ml->machine_private_key, ml->machine_public_key);
-        generate_keypair(ml->wg_private_key, ml->wg_public_key);
-        generate_keypair(ml->disco_private_key, ml->disco_public_key);
-        return ESP_OK;
-    }
+    if (err != ESP_OK) return err;
 
-    size_t key_len = 32;
-    bool need_save = false;
-
-    /* Lowest-latency DERP region measured on a previous boot, if any */
     uint16_t derp_pref = 0;
     if (nvs_get_u16(nvs, NVS_KEY_DERP_PREF, &derp_pref) == ESP_OK && derp_pref > 0) {
         ml->derp_preferred_region = derp_pref;
         ESP_LOGI(TAG, "Preferred DERP region from last boot: %u", derp_pref);
     }
 
-    /* Machine key */
-    if (nvs_get_blob(nvs, NVS_KEY_MACHINE_PRI, ml->machine_private_key, &key_len) != ESP_OK) {
-        generate_keypair(ml->machine_private_key, ml->machine_public_key);
-        need_save = true;
-        ESP_LOGI(TAG, "Generated new machine key");
-    } else {
-        key_len = 32;
-        nvs_get_blob(nvs, NVS_KEY_MACHINE_PUB, ml->machine_public_key, &key_len);
+    err = load_keypair(nvs, NVS_KEY_MACHINE_PRI, NVS_KEY_MACHINE_PUB, ml->machine_private_key, ml->machine_public_key);
+    if (err == ESP_OK) {
+        err = load_keypair(nvs, NVS_KEY_WG_PRI, NVS_KEY_WG_PUB, ml->wg_private_key, ml->wg_public_key);
     }
-
-    /* WireGuard key */
-    key_len = 32;
-    if (nvs_get_blob(nvs, NVS_KEY_WG_PRI, ml->wg_private_key, &key_len) != ESP_OK) {
-        generate_keypair(ml->wg_private_key, ml->wg_public_key);
-        need_save = true;
-        ESP_LOGI(TAG, "Generated new WireGuard key");
-    } else {
-        key_len = 32;
-        nvs_get_blob(nvs, NVS_KEY_WG_PUB, ml->wg_public_key, &key_len);
+    if (err == ESP_OK) {
+        err = load_keypair(nvs, NVS_KEY_DISCO_PRI, NVS_KEY_DISCO_PUB, ml->disco_private_key, ml->disco_public_key);
     }
-
-    /* DISCO key */
-    key_len = 32;
-    if (nvs_get_blob(nvs, NVS_KEY_DISCO_PRI, ml->disco_private_key, &key_len) != ESP_OK) {
-        generate_keypair(ml->disco_private_key, ml->disco_public_key);
-        need_save = true;
-        ESP_LOGI(TAG, "Generated new DISCO key");
-    } else {
-        key_len = 32;
-        nvs_get_blob(nvs, NVS_KEY_DISCO_PUB, ml->disco_public_key, &key_len);
-    }
-
-    if (need_save) {
-        nvs_set_blob(nvs, NVS_KEY_MACHINE_PRI, ml->machine_private_key, 32);
-        nvs_set_blob(nvs, NVS_KEY_MACHINE_PUB, ml->machine_public_key, 32);
-        nvs_set_blob(nvs, NVS_KEY_WG_PRI, ml->wg_private_key, 32);
-        nvs_set_blob(nvs, NVS_KEY_WG_PUB, ml->wg_public_key, 32);
-        nvs_set_blob(nvs, NVS_KEY_DISCO_PRI, ml->disco_private_key, 32);
-        nvs_set_blob(nvs, NVS_KEY_DISCO_PUB, ml->disco_public_key, 32);
-        nvs_commit(nvs);
-        ESP_LOGI(TAG, "Keys saved to NVS");
-    } else {
-        ESP_LOGI(TAG, "Keys loaded from NVS");
-    }
-
+    if (err == ESP_OK) err = nvs_commit(nvs);
     nvs_close(nvs);
-    return ESP_OK;
+    if (err != ESP_OK) ESP_LOGE(TAG, "Could not persist node identity: %s", esp_err_to_name(err));
+    return err;
 }
 
 /* ============================================================================

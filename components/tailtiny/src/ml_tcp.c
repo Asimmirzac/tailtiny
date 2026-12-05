@@ -15,6 +15,8 @@
 #include "esp_timer.h"
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
+#include "lwip/netif.h"
+#include <stdio.h>
 #include <string.h>
 
 static const char *TAG = "ml_tcp";
@@ -30,6 +32,33 @@ struct tailtiny_tcp_socket {
     uint16_t peer_port;
     bool connected;
 };
+
+static bool bind_vpn_source(int fd, const tailtiny_t *ml) {
+    if (ml->vpn_ip == 0 || !ml->wg_netif) {
+        ESP_LOGE(TAG, "Cannot open TCP socket without a VPN IP");
+        return false;
+    }
+
+    const struct netif *netif = ml->wg_netif;
+    struct ifreq interface = {0};
+    snprintf(interface.ifr_name, sizeof(interface.ifr_name), "%c%c%u",
+             netif->name[0], netif->name[1], (unsigned)netif->num);
+    if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, &interface, sizeof(interface)) != 0) {
+        ESP_LOGE(TAG, "Could not bind TCP socket to WireGuard: errno=%d", errno);
+        return false;
+    }
+
+    struct sockaddr_in src = {
+        .sin_family = AF_INET,
+        .sin_port = 0,
+        .sin_addr.s_addr = htonl(ml->vpn_ip),
+    };
+    if (bind(fd, (struct sockaddr *)&src, sizeof(src)) != 0) {
+        ESP_LOGE(TAG, "bind() to VPN IP failed: errno=%d", errno);
+        return false;
+    }
+    return true;
+}
 
 /* ============================================================================
  * Public API
@@ -94,22 +123,10 @@ tailtiny_tcp_socket_t *tailtiny_tcp_connect(tailtiny_t *ml, uint32_t dest_ip,
         return NULL;
     }
 
-    /* Bind to our VPN IP so lwIP routes through the WG netif.
-     * Without this, the PPP default route may catch 100.x.x.x traffic
-     * and send it out the cellular modem raw (unroutable). */
-    if (ml->vpn_ip != 0) {
-        struct sockaddr_in src = {
-            .sin_family = AF_INET,
-            .sin_port = 0,  /* ephemeral */
-            .sin_addr.s_addr = htonl(ml->vpn_ip),
-        };
-        if (bind(fd, (struct sockaddr *)&src, sizeof(src)) != 0) {
-            ESP_LOGW(TAG, "bind() to VPN IP failed: errno=%d (continuing)", errno);
-        } else {
-            char src_str[16];
-            tailtiny_ip_to_str(ml->vpn_ip, src_str);
-            ESP_LOGI(TAG, "TCP socket bound to VPN IP %s", src_str);
-        }
+    /* An unbound socket could use the ordinary default route. */
+    if (!bind_vpn_source(fd, ml)) {
+        close(fd);
+        return NULL;
     }
 
     /* Set connect/send timeout */
@@ -163,14 +180,9 @@ tailtiny_tcp_socket_t *tailtiny_tcp_connect(tailtiny_t *ml, uint32_t dest_ip,
             fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             if (fd < 0) return NULL;
 
-            /* Bind to VPN IP for routing */
-            if (ml->vpn_ip != 0) {
-                struct sockaddr_in retry_src = {
-                    .sin_family = AF_INET,
-                    .sin_port = 0,
-                    .sin_addr.s_addr = htonl(ml->vpn_ip),
-                };
-                bind(fd, (struct sockaddr *)&retry_src, sizeof(retry_src));
+            if (!bind_vpn_source(fd, ml)) {
+                close(fd);
+                return NULL;
             }
 
             setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
@@ -265,6 +277,10 @@ int tailtiny_tcp_recv(tailtiny_tcp_socket_t *sock, void *buffer, size_t len,
 
 bool tailtiny_tcp_is_connected(const tailtiny_tcp_socket_t *sock) {
     return sock && sock->connected && sock->fd >= 0;
+}
+
+int tailtiny_tcp_fd(const tailtiny_tcp_socket_t *sock) {
+    return tailtiny_tcp_is_connected(sock) ? sock->fd : -1;
 }
 
 void tailtiny_tcp_close(tailtiny_tcp_socket_t *sock) {
