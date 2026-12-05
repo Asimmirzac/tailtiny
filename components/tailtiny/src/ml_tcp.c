@@ -31,6 +31,24 @@ struct tailtiny_tcp_socket {
     bool connected;
 };
 
+static bool bind_vpn_source(int fd, uint32_t vpn_ip) {
+    if (vpn_ip == 0) {
+        ESP_LOGE(TAG, "Cannot open TCP socket without a VPN IP");
+        return false;
+    }
+
+    struct sockaddr_in src = {
+        .sin_family = AF_INET,
+        .sin_port = 0,
+        .sin_addr.s_addr = htonl(vpn_ip),
+    };
+    if (bind(fd, (struct sockaddr *)&src, sizeof(src)) != 0) {
+        ESP_LOGE(TAG, "bind() to VPN IP failed: errno=%d", errno);
+        return false;
+    }
+    return true;
+}
+
 /* ============================================================================
  * Public API
  * ========================================================================== */
@@ -94,22 +112,10 @@ tailtiny_tcp_socket_t *tailtiny_tcp_connect(tailtiny_t *ml, uint32_t dest_ip,
         return NULL;
     }
 
-    /* Bind to our VPN IP so lwIP routes through the WG netif.
-     * Without this, the PPP default route may catch 100.x.x.x traffic
-     * and send it out the cellular modem raw (unroutable). */
-    if (ml->vpn_ip != 0) {
-        struct sockaddr_in src = {
-            .sin_family = AF_INET,
-            .sin_port = 0,  /* ephemeral */
-            .sin_addr.s_addr = htonl(ml->vpn_ip),
-        };
-        if (bind(fd, (struct sockaddr *)&src, sizeof(src)) != 0) {
-            ESP_LOGW(TAG, "bind() to VPN IP failed: errno=%d (continuing)", errno);
-        } else {
-            char src_str[16];
-            tailtiny_ip_to_str(ml->vpn_ip, src_str);
-            ESP_LOGI(TAG, "TCP socket bound to VPN IP %s", src_str);
-        }
+    /* An unbound socket could use the ordinary default route. */
+    if (!bind_vpn_source(fd, ml->vpn_ip)) {
+        close(fd);
+        return NULL;
     }
 
     /* Set connect/send timeout */
@@ -163,14 +169,9 @@ tailtiny_tcp_socket_t *tailtiny_tcp_connect(tailtiny_t *ml, uint32_t dest_ip,
             fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             if (fd < 0) return NULL;
 
-            /* Bind to VPN IP for routing */
-            if (ml->vpn_ip != 0) {
-                struct sockaddr_in retry_src = {
-                    .sin_family = AF_INET,
-                    .sin_port = 0,
-                    .sin_addr.s_addr = htonl(ml->vpn_ip),
-                };
-                bind(fd, (struct sockaddr *)&retry_src, sizeof(retry_src));
+            if (!bind_vpn_source(fd, ml->vpn_ip)) {
+                close(fd);
+                return NULL;
             }
 
             setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
