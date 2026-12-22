@@ -1139,6 +1139,14 @@ err_t wireguardif_remove_peer(struct netif *netif, u8_t peer_index) {
 	return result;
 }
 
+err_t wireguardif_set_private_key(struct netif *netif, const uint8_t *private_key) {
+	struct wireguard_device *device = (struct wireguard_device *)netif->state;
+	WG_LOCK(device);
+	bool ok = wireguard_device_set_private_key(device, private_key);
+	WG_UNLOCK(device);
+	return ok ? ERR_OK : ERR_VAL;
+}
+
 void wireguardif_shutdown(struct netif *netif) {
 	if (!netif || !netif->state) {
 		return;

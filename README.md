@@ -205,7 +205,7 @@ Full list with before/after measurements, behaviour changes and what's still ope
 
 | Symptom | Fix |
 |---|---|
-| Device never shows up in Tailscale | The log says why (`Registration needs a login` / `rejected`). Usually the auth key is wrong or already used. Make a new one, and erase the old identity with `idf.py -p PORT erase-flash` |
+| Device never shows up in Tailscale | The log says why (`Registration needs a login` / `Registration rejected by the control server: ...`). Usually the auth key is wrong or already used. Make a new one, and erase the old identity with `idf.py -p PORT erase-flash` |
 | Changed `sdkconfig.credentials` but nothing changed | Delete the `sdkconfig` file and build again. Settings are only copied in on the first build |
 | First message right after boot gets no reply | Normal. The first tunnel takes about 15 s to set up |
 | `Failed to resolve component 'wireguard_lwip'` | You're on the old upstream repo. Use this fork |

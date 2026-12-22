@@ -468,13 +468,17 @@ All settings via `idf.py menuconfig` → TailTiny Configuration.
 
 ### Application-owned enrollment
 
-To enroll through a browser, omit the auth key and supply a login URL callback. The callback receives an HTTPS URL on `login.tailscale.com`. Copy the URL before returning if another task will display it. Keep the callback short because it runs on the coordination task. TailTiny follows up with Tailscale after browser approval and reuses its saved keys on later starts.
+To enroll through a browser, omit the auth key and supply a login URL callback. The callback receives an HTTPS URL on `login.tailscale.com`. Copy the URL before returning if another task will display it. Keep the callback short because it runs on the coordination task. TailTiny follows up with Tailscale after browser approval and reuses its saved keys on later starts. The log says `Waiting for the device to be approved` meanwhile; the URL itself is not logged. If Tailscale drops the URL before it was used, the callback gets a new one.
+
+### Node key expiry
+
+Tailscale node keys expire (after 180 days by default) unless you turn that off for the device in the admin console. TailTiny then registers a new node key by itself: with `auth_key` if there is one (it must still be valid and reusable), else through `login_url_cb`, which gets a new URL to approve. The old key stays saved until Tailscale has accepted the new one. The device keeps its machine identity. Keep `login_url_cb` able to show a URL at any time, not only during setup.
 
 `tailtiny_has_saved_identity()` checks for the stored machine, WireGuard, and DISCO private keys. To forget them, stop and destroy every TailTiny instance before calling `tailtiny_forget_identity()`. The function erases the local identity, cached peers, and saved relay preference. Built-in configuration is stored separately and remains available. Remove the reader separately in the tailnet admin console if you also want to remove its server-side registration.
 
 When a target peer has no advertised relay, TailTiny uses normal DERP selection. With an advertised relay it retries available nodes within the selected region.
 
-`CONFIG_ML_LOG_TASK_RESOURCES=1` enables optional heap and stack measurements at relay connection and task exit. Embedded applications can set this build definition during device verification.
+`CONFIG_ML_LOG_TASK_RESOURCES` (menuconfig → TailTiny Configuration, off by default) logs free heap and stack at relay connection and task exit.
 
 ### Kconfig Options (`idf.py menuconfig`)
 

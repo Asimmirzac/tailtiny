@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added ([#18](https://github.com/Asimmimx/tailtiny/pull/18), José Ulises Niño Rivera)
+
+- **Browser login instead of an auth key.** Leave `auth_key` empty and set `login_url_cb`: it gets a `https://login.tailscale.com/...` URL to show, and TailTiny joins once it's approved. Later boots reuse the saved keys.
+- `tailtiny_has_saved_identity()` and `tailtiny_forget_identity()`.
+- `derp_target_peer_ip` prefers the relay a given peer uses, `disable_config_httpd` leaves the config web UI to the application, and `tailtiny_tcp_fd()` lends a TCP socket's descriptor to a TLS client.
+
+### Behaviour changes to know about
+
+- **`tailtiny_tcp_connect()` fails if it can't bind to WireGuard** (#18). It logged a warning and connected anyway, so the connection could leave over the ordinary default route.
+- **`tailtiny_init()` fails if the node's keys can't be saved** (#18). It went on with temporary keys, and the device came back as a new node after each boot.
+- The login URL of a refused auth key is no longer printed: whoever opens it decides which tailnet the device joins. The reason for the refusal still is.
+
+### Fixes
+
+- **An expired node key is replaced.** Tailscale wants a new key then, sent with the old one, and says so with `NodeKeyExpired`; TailTiny ignored that and kept registering with the expired key. It now registers a new key, with the auth key or through `login_url_cb`, saves it once the server has accepted it, and switches WireGuard and the relay over without a restart. An expiry announced while connected is noticed too.
+- The WireGuard interface gets its own lwIP index, and its timer is cancelled on lwIP's thread (#18).
+
+### Tests
+
+- New `check_register.py`: `do_register()` against scripted server answers. `check_wg_roaming.py` also changes the private key of a running interface.
+
 ## v3.3.0 (2026-11-19)
 
 Security fixes. MicroLink, the project TailTiny was forked from, became active again on 2026-11-16 with a security audit ([GHSA-jxrh-hg4w-g4rm](https://github.com/CamM2325/microlink/security/advisories/GHSA-jxrh-hg4w-g4rm)), and wireguard-lwip and two of its forks published advisories of their own ([smartalock GHSA-7grw-r329-8g8c](https://github.com/smartalock/wireguard-lwip/security/advisories/GHSA-7grw-r329-8g8c), [fugo101 GHSA-mqvf-8p8p-wjqg, GHSA-xr9h-pc9x-m684, GHSA-335q-jvfv-r737](https://github.com/fugo101/wireguard-lwip/security/advisories)). Every item was checked against TailTiny's code; this release fixes the ones that were still open here, plus bugs found in [Csontikka](https://github.com/Csontikka/microlink), [espkvm](https://github.com/espkvm/microlink) and [fugo101](https://github.com/fugo101/microlink)'s latest work. Update if you use TailTiny 3.2.0 or older; if you turned on the config web UI, read its section below first.

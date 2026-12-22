@@ -1909,6 +1909,14 @@ void ml_wg_mgr_task(void *arg) {
     bool stun_cmm_sent = false;  /* One-shot: send CMMs after first STUN result */
 
     while (!(xEventGroupGetBits(ml->events) & ML_EVT_SHUTDOWN_REQUEST)) {
+        /* The coord task registered a new node key (the old one expired) */
+        if (ml->wg_netif && __atomic_exchange_n(&ml->wg_key_changed, false, __ATOMIC_ACQUIRE)) {
+            err_t kerr = wireguardif_set_private_key((struct netif *)ml->wg_netif, ml->wg_private_key);
+            if (kerr == ERR_OK) ESP_LOGI(TAG, "WireGuard switched to the new node key");
+            else ESP_LOGE(TAG, "WireGuard did not take the new node key: %d", kerr);
+            wg_update_vpn_ip(ml);
+        }
+
         /* Process peer updates from coord task */
         process_peer_updates(ml);
 

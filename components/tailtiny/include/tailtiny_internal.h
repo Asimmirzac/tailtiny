@@ -435,11 +435,13 @@ struct tailtiny_s {
     QueueHandle_t coord_cmd_queue;      /* any -> coord */
     QueueHandle_t peer_update_queue;    /* coord -> wg_mgr */
 
-    /* Keys (loaded at init, read-only after) */
+    /* Keys (loaded at init; the WireGuard one is replaced by the coord task
+     * when it expires, see ml_replace_node_key()) */
     uint8_t machine_private_key[32];    /* Noise machine key */
     uint8_t machine_public_key[32];
     uint8_t wg_private_key[32];         /* WireGuard key */
     uint8_t wg_public_key[32];
+    volatile bool wg_key_changed;       /* coord -> wg_mgr: give the running device the new key */
     uint8_t disco_private_key[32];      /* DISCO key */
     uint8_t disco_public_key[32];
 
@@ -636,6 +638,9 @@ void ml_net_io_task(void *arg);
 /* ml_derp.c */
 void ml_derp_tx_task(void *arg);
 void ml_save_preferred_derp(tailtiny_t *ml);   /* tailtiny.c */
+void ml_generate_keypair(uint8_t *private_key, uint8_t *public_key);
+/* Save a node key the server has accepted and switch WireGuard and DERP to it */
+void ml_replace_node_key(tailtiny_t *ml, const uint8_t *private_key, const uint8_t *public_key);
 void ml_derp_disconnect(tailtiny_t *ml);
 esp_err_t ml_derp_queue_send(tailtiny_t *ml, const uint8_t *dest_key,
                               const uint8_t *data, size_t len);

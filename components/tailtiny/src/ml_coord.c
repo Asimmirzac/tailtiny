@@ -953,12 +953,44 @@ typedef enum {
     REGISTER_COMPLETE,
     REGISTER_RETRY,
     REGISTER_AWAITING_APPROVAL,
+    REGISTER_NEW_KEY,           /* our node key has expired: register again with a new one */
 } register_result_t;
 
-static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, char *login_url, size_t login_url_size) {
-    bool interactive = ml->config.login_url_cb &&
-                       (!ml->config.auth_key || !ml->config.auth_key[0]);
+/* What carries over from one registration attempt to the next (coord task only) */
+typedef struct {
+    char login_url[256];        /* login the user hasn't completed yet, "" = none */
+    /* An expired node key can't be renewed: the server wants a new one, sent
+     * along with the old. It replaces ml->wg_* (and the saved one) only once
+     * the server has accepted it, so a reboot meanwhile starts over from the
+     * key the server knows. */
+    bool rotating;
+    uint8_t new_private_key[32];
+    uint8_t new_public_key[32];
+} register_ctx_t;
+
+static bool has_auth_key(const tailtiny_t *ml) {
+    return ml->config.auth_key && ml->config.auth_key[0];
+}
+
+static void begin_key_rotation(register_ctx_t *ctx) {
+    ml_generate_keypair(ctx->new_private_key, ctx->new_public_key);
+    ctx->rotating = true;
+    ctx->login_url[0] = '\0';   /* it was for the old key */
+}
+
+static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, register_ctx_t *ctx) {
+    bool interactive = ml->config.login_url_cb && !has_auth_key(ml);
     int64_t t_reg_start = esp_timer_get_time();
+
+    if (ml->key_expired && !ctx->rotating) {
+        ESP_LOGW(TAG, "Node key has expired, registering with a new one");
+        begin_key_rotation(ctx);
+    }
+    /* Without a usable answer: these two need one, a plain registration can
+     * go on (the MapResponse brings the same data). */
+    register_result_t no_answer = (interactive || ctx->rotating) ? REGISTER_RETRY : REGISTER_COMPLETE;
+    const uint8_t *node_private_key = ctx->rotating ? ctx->new_private_key : ml->wg_private_key;
+    const uint8_t *node_public_key = ctx->rotating ? ctx->new_public_key : ml->wg_public_key;
 
     /* Build RegisterRequest JSON */
     cJSON *root = cJSON_CreateObject();
@@ -969,18 +1001,24 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, ch
     /* NodeKey: "nodekey:" + hex(wg_public_key) */
     char key_hex[65];
     char key_str[80];
-    bytes_to_hex(ml->wg_public_key, 32, key_hex);
+    bytes_to_hex(node_public_key, 32, key_hex);
     snprintf(key_str, sizeof(key_str), "nodekey:%s", key_hex);
     cJSON_AddStringToObject(root, "NodeKey", key_str);
+    if (ctx->rotating) {
+        bytes_to_hex(ml->wg_public_key, 32, key_hex);
+        snprintf(key_str, sizeof(key_str), "nodekey:%s", key_hex);
+        cJSON_AddStringToObject(root, "OldNodeKey", key_str);
+    }
 
     /* Auth - only include if auth_key is valid (matching v1 behavior) */
-    if (ml->config.auth_key && strlen(ml->config.auth_key) > 0) {
+    if (has_auth_key(ml)) {
         cJSON *auth = cJSON_CreateObject();
         cJSON_AddStringToObject(auth, "AuthKey", ml->config.auth_key);
         cJSON_AddItemToObject(root, "Auth", auth);
     }
 
-    if (interactive && login_url[0] && !cJSON_AddStringToObject(root, "Followup", login_url)) {
+    bool followup = interactive && ctx->login_url[0];
+    if (followup && !cJSON_AddStringToObject(root, "Followup", ctx->login_url)) {
         cJSON_Delete(root);
         return REGISTER_RETRY;
     }
@@ -1017,7 +1055,7 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, ch
         challenge_pub_copy[31] &= 0x7F;  /* Clear high bit per RFC 7748 */
 
         uint8_t challenge_response[32];
-        x25519(challenge_response, ml->wg_private_key, challenge_pub_copy, 1);
+        x25519(challenge_response, node_private_key, challenge_pub_copy, 1);
 
         /* Encode as "chalresp:hex..." */
         char chalresp_hex[65];
@@ -1166,12 +1204,15 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, ch
     ESP_LOGI(TAG, "RegisterResponse: %d bytes total data", (int)resp_total);
 
     if (resp_total == 0) {
-        ESP_LOGW(TAG, "No DATA frame in RegisterResponse");
         free(resp_buf);
-        return interactive ? REGISTER_RETRY : REGISTER_COMPLETE;
+        /* The server holds a Followup until the login is done, longer than
+         * our read timeout: ask again with the same URL */
+        if (followup) return REGISTER_AWAITING_APPROVAL;
+        ESP_LOGW(TAG, "No DATA frame in RegisterResponse");
+        return no_answer;
     }
 
-    if (interactive && !got_register_end) {
+    if (no_answer == REGISTER_RETRY && !got_register_end) {
         free(resp_buf);
         return REGISTER_RETRY;
     }
@@ -1196,7 +1237,7 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, ch
     } else if (json_offset < 0) {
         ESP_LOGW(TAG, "No '{' found in RegisterResponse data");
         free(resp_buf);
-        return interactive ? REGISTER_RETRY : REGISTER_COMPLETE;
+        return no_answer;
     }
 
     /* Null-terminate for cJSON */
@@ -1208,7 +1249,7 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, ch
         ESP_LOGW(TAG, "Failed to parse RegisterResponse JSON (len=%d)", (int)parse_len);
         parse_start[parse_len] = saved;
         free(resp_buf);
-        return interactive ? REGISTER_RETRY : REGISTER_COMPLETE;
+        return no_answer;
     }
     parse_start[parse_len] = saved;
     free(resp_buf);
@@ -1217,34 +1258,68 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, ch
      * why here; otherwise the only symptom is "MapRequest failed" forever. */
     cJSON *reg_err = cJSON_GetObjectItem(resp_json, "Error");
     if (cJSON_IsString(reg_err) && reg_err->valuestring[0]) {
-        ESP_LOGE(TAG, "Registration rejected by the control server");
+        ESP_LOGE(TAG, "Registration rejected by the control server: %s", reg_err->valuestring);
+        ctx->login_url[0] = '\0';   /* maybe expired: ask for a new one next time */
         cJSON_Delete(resp_json);
         return REGISTER_RETRY;
+    }
+    if (cJSON_IsTrue(cJSON_GetObjectItem(resp_json, "NodeKeyExpired"))) {
+        cJSON_Delete(resp_json);
+        if (ctx->rotating) {
+            ESP_LOGW(TAG, "The control server says our new node key has expired");
+            return REGISTER_RETRY;
+        }
+        ESP_LOGW(TAG, "Node key has expired, registering again with a new one");
+        begin_key_rotation(ctx);
+        return REGISTER_NEW_KEY;
     }
     cJSON *auth_url = cJSON_GetObjectItem(resp_json, "AuthURL");
     if (cJSON_IsString(auth_url) && auth_url->valuestring[0]) {
         const char *url = auth_url->valuestring;
         const char *prefix = "https://login.tailscale.com/";
         size_t len = strlen(url);
-        if (!interactive || strncmp(url, prefix, strlen(prefix)) != 0 ||
-            len >= login_url_size) {
-            ESP_LOGW(TAG, "Registration requires login or returned an invalid login URL");
+        if (!interactive) {
+            /* The URL itself stays out of the log: whoever opens it decides
+             * which tailnet the device joins */
+            ESP_LOGE(TAG, "Registration needs a login: the auth key is invalid, expired, or "
+                          "already used (non-reusable). Create a new key");
             cJSON_Delete(resp_json);
             return REGISTER_RETRY;
         }
-        if (strcmp(login_url, url) != 0) {
-            memcpy(login_url, url, len + 1);
-            ml->config.login_url_cb(login_url, ml->config.login_url_context);
+        if (strncmp(url, prefix, strlen(prefix)) != 0 || len >= sizeof(ctx->login_url)) {
+            ESP_LOGE(TAG, "The control server sent a login URL we can't use (%d bytes)", (int)len);
+            cJSON_Delete(resp_json);
+            return REGISTER_RETRY;
+        }
+        if (strcmp(ctx->login_url, url) != 0) {
+            memcpy(ctx->login_url, url, len + 1);
+            ESP_LOGI(TAG, "Login URL received, passing it to login_url_cb");
+            ml->config.login_url_cb(ctx->login_url, ml->config.login_url_context);
         }
         cJSON_Delete(resp_json);
         return REGISTER_AWAITING_APPROVAL;  /* Reconnect before sending Followup on stream 1. */
     }
-    if (interactive && !cJSON_IsTrue(cJSON_GetObjectItem(resp_json, "MachineAuthorized"))) {
-        cJSON_Delete(resp_json);
-        return REGISTER_RETRY;
+
+    /* No error, no login needed: the server has taken our key */
+    ctx->login_url[0] = '\0';
+    ml->key_expired = false;
+    if (ctx->rotating) {
+        ml_replace_node_key(ml, ctx->new_private_key, ctx->new_public_key);
+        memset(ctx->new_private_key, 0, sizeof(ctx->new_private_key));
+        ctx->rotating = false;
+        ESP_LOGI(TAG, "New node key in use");
     }
-    if (cJSON_IsFalse(cJSON_GetObjectItem(resp_json, "MachineAuthorized"))) {
-        ESP_LOGW(TAG, "Device is waiting for approval");
+
+    if (!cJSON_IsTrue(cJSON_GetObjectItem(resp_json, "MachineAuthorized"))) {
+        bool denied = cJSON_IsFalse(cJSON_GetObjectItem(resp_json, "MachineAuthorized"));
+        if (interactive || denied) {
+            ESP_LOGW(TAG, "Device is waiting for approval: approve it at "
+                          "https://login.tailscale.com/admin/machines");
+        }
+        if (interactive) {
+            cJSON_Delete(resp_json);
+            return REGISTER_AWAITING_APPROVAL;
+        }
     }
 
     /* Extract our VPN IP from Node.Addresses */
@@ -2303,8 +2378,7 @@ static int do_fetch_peers(tailtiny_t *ml, ml_noise_state_t *noise) {
             }
 
             /* Check Expired flag */
-            cJSON *expired = cJSON_GetObjectItem(node, "Expired");
-            if (expired && cJSON_IsTrue(expired)) {
+            if (cJSON_IsTrue(cJSON_GetObjectItem(node, "Expired"))) {
                 ml->key_expired = true;
                 ESP_LOGW(TAG, "Node key is EXPIRED — re-registration needed");
             } else {
@@ -2675,6 +2749,10 @@ static void lp_handle_message(tailtiny_t *ml) {
                 }
             }
         }
+        /* The key can expire while we are connected */
+        bool expired = cJSON_IsTrue(cJSON_GetObjectItem(node, "Expired"));
+        if (expired && !ml->key_expired) ESP_LOGW(TAG, "Node key is EXPIRED — re-registration needed");
+        ml->key_expired = expired;
     }
 
     /* Parse peer updates */
@@ -2953,7 +3031,7 @@ void ml_coord_task(void *arg) {
      * only shows the node as online while that stream is open. */
     uint64_t last_map_rx_ms = ml_get_time_ms();
     int reconnect_attempts = 0;
-    char login_url[256] = {0};
+    register_ctx_t reg = {0};
 
     /* Noise protocol state - owned exclusively by this task */
     ml_noise_state_t noise = {0};
@@ -3076,15 +3154,15 @@ void ml_coord_task(void *arg) {
 
         case COORD_REGISTER:
             ESP_LOGI(TAG, "Registering...");
-            register_result_t registration = do_register(ml, &noise, login_url, sizeof(login_url));
+            register_result_t registration = do_register(ml, &noise, &reg);
             if (registration != REGISTER_COMPLETE) {
-                if (registration == REGISTER_RETRY) ESP_LOGW(TAG, "Registration failed; retrying");
+                if (registration == REGISTER_RETRY) ESP_LOGE(TAG, "Registration failed; retrying");
+                else if (registration == REGISTER_AWAITING_APPROVAL) ESP_LOGI(TAG, "Waiting for the device to be approved");
                 ml_close_sock(ml->coord_sock);
                 ml->coord_sock = -1;
                 state = COORD_RECONNECTING;
                 break;
             }
-            login_url[0] = '\0';
             state = COORD_FETCH_PEERS;
             break;
 
@@ -3326,23 +3404,16 @@ void ml_coord_task(void *arg) {
                 }
 
                 /* Key expiry check (every 60s) — re-register if expired */
-                if (ml->key_expiry_epoch > 0 || ml->key_expired) {
+                if (ml->key_expired) {
                     static uint64_t last_expiry_check_ms = 0;
                     if (now - last_expiry_check_ms > 60000) {
                         last_expiry_check_ms = now;
-                        if (ml->key_expired) {
-                            if (ml->config.auth_key) {
-                                ESP_LOGW(TAG, "Key expired, re-registering with auth_key...");
-                                state = COORD_RECONNECTING;
-                                break;
-                            } else {
-                                ESP_LOGE(TAG, "Key expired but no auth_key — manual re-provisioning needed!");
-                            }
+                        if (has_auth_key(ml) || ml->config.login_url_cb) {
+                            ESP_LOGW(TAG, "Key expired, re-registering...");
+                            state = COORD_RECONNECTING;
+                            break;
                         }
-                        /* Warn 1 hour before expiry (rough uptime-based check) */
-                        /* Note: key_expiry_epoch is absolute Unix time, we compare with
-                         * approximate boot-relative time. For accurate check we'd need
-                         * SNTP, but this catches the Expired flag from the server. */
+                        ESP_LOGE(TAG, "Key expired, and there is no auth_key or login_url_cb to renew it with");
                     }
                 }
 
@@ -3429,6 +3500,7 @@ void ml_coord_task(void *arg) {
         ml->coord_sock = -1;
     }
     memset(&noise, 0, sizeof(noise));
+    memset(&reg, 0, sizeof(reg));
     lp_reset();
 
     ESP_LOGI(TAG, "Coord task exiting");

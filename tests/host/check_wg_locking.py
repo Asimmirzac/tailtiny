@@ -20,7 +20,7 @@ SRC = os.path.join(HERE, '..', '..', 'components', 'tailtiny', 'components', 'wi
 
 # Must be called with the lock held.
 STATE_CALLS = (
-    'wireguard_encrypt_packet', 'wireguard_decrypt_packet', 'keypair_destroy', 'keypair_update',
+    'wireguard_device_set_private_key', 'wireguard_encrypt_packet', 'wireguard_decrypt_packet', 'keypair_destroy', 'keypair_update',
     'wireguard_start_session', 'wireguard_create_handshake_initiation',
     'wireguard_create_handshake_response', 'wireguard_process_handshake_response',
     'wireguard_process_initiation_message', 'wireguard_process_cookie_message',

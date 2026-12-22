@@ -22,6 +22,7 @@ python tests/host/check_tai64n.py            # WireGuard handshake timestamps
 python tests/host/check_wg_roaming.py        # WireGuard receive path: roaming, replay, cookie reply
 python tests/host/check_x25519.py            # both X25519 copies against RFC 7748
 python tests/host/check_coord_robustness.py  # control-plane parsing, partial reads, NVS peer cache
+python tests/host/check_register.py          # registration: auth key, browser login, expired key
 python tests/host/check_config_guard.py      # config web UI login/Host checks, AT parameter checks
 ```
 

@@ -285,6 +285,9 @@ struct message_transport_data {
 // Initialise the WireGuard system - need to call this before anything else
 void wireguard_init();
 bool wireguard_device_init(struct wireguard_device *device, const uint8_t *private_key);
+// Replace the device's private key. Peers and their endpoints stay; every
+// session and handshake made with the old key is wiped. Lock held by the caller.
+bool wireguard_device_set_private_key(struct wireguard_device *device, const uint8_t *private_key);
 bool wireguard_peer_init(struct wireguard_device *device, struct wireguard_peer *peer, const uint8_t *public_key, const uint8_t *preshared_key);
 
 struct wireguard_peer *peer_alloc(struct wireguard_device *device);

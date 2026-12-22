@@ -30,6 +30,8 @@
  *   7. Inner IPv6 is dropped (no source check exists for it).
  *   8. A counter at Reject-After-Messages is dropped without breaking the session.
  *   9. A packet 2^32 + n behind the newest counter is too old, not n behind.
+ *  10. A new private key wipes the old sessions, and the peer gets a new
+ *      handshake under the new identity, same index and endpoint.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -624,6 +626,46 @@ static void test_counter_2_32_behind_is_too_old(void) {
 	CHECK(device_side.delivered == 2);
 }
 
+static void test_private_key_change(void) {
+	uint8_t key[WIREGUARD_PRIVATE_KEY_LEN], old_public[WIREGUARD_PUBLIC_KEY_LEN];
+	uint8_t old_packet[sizeof(server_side.wire)];
+	unsigned received;
+
+	/* Something the server sealed for the old session, still on its way */
+	server_sends_data();
+	size_t old_len = server_side.wire_len;
+	memcpy(old_packet, server_side.wire, old_len);
+
+	memcpy(old_public, device_side.dev->public_key, sizeof(old_public));
+	wireguard_random_bytes(key, sizeof(key));
+	REQUIRE(wireguardif_set_private_key(&device_side.netif, key) == ERR_OK);
+	CHECK(memcmp(old_public, device_side.dev->public_key, sizeof(old_public)) != 0);
+	CHECK(wireguardif_peer_is_up(&device_side.netif, server_index_on_device, NULL, NULL) != ERR_OK);
+	received = device_side.delivered;
+	deliver(&device_side, old_packet, old_len, &ROAMED_ADDR, SERVER_PORT);
+	CHECK(device_side.delivered == received);
+
+	/* The control plane tells the server about the new key */
+	REQUIRE(wireguardif_remove_peer(&server_side.netif, device_index_on_server) == ERR_OK);
+	device_index_on_server = add_peer(&server_side, &device_side, 1, NULL, 0);
+
+	/* The device starts the handshake by itself */
+	unsigned sent = device_side.sent;
+	clock_ms += 6000;
+	wireguardif_periodic(&device_side.netif);
+	REQUIRE(device_side.sent == sent + 1 && device_side.wire[0] == MESSAGE_HANDSHAKE_INITIATION);
+	deliver(&server_side, device_side.wire, device_side.wire_len, &DEVICE_ADDR, DEVICE_PORT);
+	REQUIRE(server_side.wire[0] == MESSAGE_HANDSHAKE_RESPONSE);
+	deliver(&device_side, server_side.wire, server_side.wire_len, &SERVER_ADDR, SERVER_PORT);
+	CHECK(wireguardif_peer_is_up(&device_side.netif, server_index_on_device, NULL, NULL) == ERR_OK);
+	deliver(&server_side, device_side.wire, device_side.wire_len, &DEVICE_ADDR, DEVICE_PORT);
+
+	received = device_side.delivered;
+	server_sends_data();
+	deliver(&device_side, server_side.wire, server_side.wire_len, &SERVER_ADDR, SERVER_PORT);
+	CHECK(device_side.delivered == received + 1);
+}
+
 int main(void) {
 	IP_ADDR4(&DEVICE_ADDR, 192, 168, 1, 10);
 	IP_ADDR4(&SERVER_ADDR, 203, 0, 113, 5);
@@ -639,6 +681,7 @@ int main(void) {
 	test_inner_ipv6_is_dropped();
 	test_reject_after_messages_counter();
 	test_counter_2_32_behind_is_too_old();
+	test_private_key_change();
 
 	wireguardif_shutdown(&device_side.netif);
 	wireguardif_free_device(&device_side.netif);

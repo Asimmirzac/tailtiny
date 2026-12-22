@@ -1015,6 +1015,35 @@ bool wireguard_device_init(struct wireguard_device *device, const uint8_t *priva
 	return device->valid;
 }
 
+bool wireguard_device_set_private_key(struct wireguard_device *device, const uint8_t *private_key) {
+	bool result = wireguard_device_init(device, private_key);
+	for (int x = 0; x < WIREGUARD_MAX_PEERS; x++) {
+		struct wireguard_peer *peer = &device->peers[x];
+		if (!peer->valid) {
+			continue;
+		}
+		bool had_session = peer->curr_keypair.valid || peer->prev_keypair.valid;
+		keypair_destroy(&peer->next_keypair);
+		keypair_destroy(&peer->curr_keypair);
+		keypair_destroy(&peer->prev_keypair);
+		crypto_zero(&peer->handshake, sizeof(struct wireguard_handshake));
+		// A cookie is bound to our address, but was asked for with the old mac1
+		peer->cookie_millis = 0;
+		crypto_zero(peer->cookie, WIREGUARD_COOKIE_LEN);
+		peer->handshake_mac1_valid = false;
+		peer->handshake_attempting = false;
+		peer->data_unanswered = false;
+		peer->last_session_millis = 0;
+		// Whoever we were talking to gets a new handshake; the others on demand
+		peer->send_handshake = had_session;
+		if (!result || wireguard_x25519(peer->public_key_dh, device->private_key, peer->public_key) != 0) {
+			crypto_zero(peer, sizeof(struct wireguard_peer));
+			result = false;
+		}
+	}
+	return result;
+}
+
 void wireguard_encrypt_packet(uint8_t *dst, const uint8_t *src, size_t src_len, struct wireguard_keypair *keypair) {
 	wireguard_aead_encrypt(dst, src, src_len, NULL, 0, keypair->sending_counter, keypair->sending_key);
 	keypair->sending_counter++;

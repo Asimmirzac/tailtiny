@@ -33,7 +33,7 @@ jobs:
           CJSON_DIR: ${{ runner.temp }}/cjson
         run: |
           py="$RUNNER_TEMP/venv/bin/python"
-          for t in run_tests check_wg_locking check_noise_aead check_idle_wait check_tai64n check_wg_roaming check_x25519 check_coord_robustness check_config_guard; do
+          for t in run_tests check_wg_locking check_noise_aead check_idle_wait check_tai64n check_wg_roaming check_x25519 check_coord_robustness check_register check_config_guard; do
             echo "::group::$t"
             "$py" "tests/host/$t.py"
             echo "::endgroup::"

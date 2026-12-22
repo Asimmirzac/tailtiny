@@ -138,6 +138,15 @@ menu "TailTiny Configuration"
 
             Single-core targets always use core 0.
 
+    config ML_LOG_TASK_RESOURCES
+        bool "Log heap and stack use at relay connect and task exit"
+        default n
+        help
+            Print one "[TAILNET]" line with the free internal heap, its
+            largest block and all-time minimum, free PSRAM and the task's
+            unused stack when the DERP relay connects and when each TailTiny
+            task exits. For measuring, not for production.
+
     menu "Cellular Modem"
 
         config ML_ENABLE_CELLULAR

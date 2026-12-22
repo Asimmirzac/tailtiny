@@ -140,6 +140,12 @@ err_t wireguardif_update_endpoint(struct netif *netif, u8_t peer_index, const ip
 // nothing calls into it any more. netif->state is NULL afterwards.
 void wireguardif_free_device(struct netif *netif);
 
+// Replace the interface's private key (32 raw bytes). Peers, their indexes and
+// endpoints stay; sessions made with the old key are wiped, and peers that had
+// one get a new handshake. One X25519 per peer: call it from a task that can
+// take that long, not from lwIP's thread.
+err_t wireguardif_set_private_key(struct netif *netif, const uint8_t *private_key);
+
 // Forget the peer's direct endpoint (current and "connect" one), so its packets
 // go over the DERP callback. Returns true if there was one to forget.
 bool wireguardif_clear_endpoint(struct netif *netif, u8_t peer_index);

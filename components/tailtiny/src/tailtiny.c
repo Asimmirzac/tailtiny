@@ -46,10 +46,10 @@ static const char *TAG = "tailtiny";
 #include "x25519.h"
 
 /* ============================================================================
- * Key Management (loaded once at init, read-only after)
+ * Key Management
  * ========================================================================== */
 
-static void generate_keypair(uint8_t *private_key, uint8_t *public_key) {
+void ml_generate_keypair(uint8_t *private_key, uint8_t *public_key) {
     esp_fill_random(private_key, 32);
     private_key[0] &= 248;
     private_key[31] &= 127;
@@ -70,7 +70,7 @@ static esp_err_t load_keypair(nvs_handle_t nvs, const char *private_name, const 
     size_t length = 32;
     esp_err_t err = nvs_get_blob(nvs, private_name, private_key, &length);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
-        generate_keypair(private_key, public_key);
+        ml_generate_keypair(private_key, public_key);
         err = nvs_set_blob(nvs, private_name, private_key, 32);
         return err == ESP_OK ? nvs_set_blob(nvs, public_name, public_key, 32) : err;
     }
@@ -79,6 +79,30 @@ static esp_err_t load_keypair(nvs_handle_t nvs, const char *private_name, const 
     // stored it separately, so keep writing that field for downgrade support.
     x25519_base(public_key, private_key, 1);
     return ESP_OK;
+}
+
+void ml_replace_node_key(tailtiny_t *ml, const uint8_t *private_key, const uint8_t *public_key) {
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(nvs, NVS_KEY_WG_PRI, private_key, 32);
+        if (err == ESP_OK) err = nvs_set_blob(nvs, NVS_KEY_WG_PUB, public_key, 32);
+        if (err == ESP_OK) err = nvs_commit(nvs);
+        nvs_close(nvs);
+    }
+    /* Still usable until the next boot, which registers with the expired key
+     * and gets another new one */
+    if (err != ESP_OK) ESP_LOGE(TAG, "Could not save the new node key: %s", esp_err_to_name(err));
+
+    memcpy(ml->wg_private_key, private_key, 32);
+    memcpy(ml->wg_public_key, public_key, 32);
+    __atomic_store_n(&ml->wg_key_changed, true, __ATOMIC_RELEASE);
+    ml_wg_notify(ml);
+    /* The relay knows a client by its node key */
+    if (ml->derp.connected) {
+        xEventGroupSetBits(ml->events, ML_EVT_DERP_RECONNECT);
+        ml_derp_wake(ml);
+    }
 }
 
 static esp_err_t load_or_generate_keys(tailtiny_t *ml) {
@@ -184,7 +208,7 @@ esp_err_t tailtiny_factory_reset(void) {
 
 tailtiny_t *tailtiny_init(const tailtiny_config_t *config) {
     if (!config || (!config->auth_key && !config->login_url_cb)) {
-        ESP_LOGE(TAG, "Invalid config: auth_key required");
+        ESP_LOGE(TAG, "Invalid config: auth_key or login_url_cb required");
         return NULL;
     }
 
@@ -713,6 +737,8 @@ static void ml_reset_run_state(tailtiny_t *ml) {
     for (int i = 0; i < ML_MAX_PEERS; i++) ml->peers[i].wg_peer_index = -1;
     ml->peer_count = 0;
     ml->vpn_ip = 0;
+    ml->key_expired = false;
+    ml->wg_key_changed = false;
 
     ml->stun_public_ip = 0;
     ml->stun_public_port = 0;
