@@ -450,17 +450,31 @@ All settings via `idf.py menuconfig` → TailTiny Configuration.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `auth_key` | Required | Tailscale auth key (reusable + ephemeral recommended) |
+| `auth_key` | None | Supply a Tailscale auth key, or leave it empty and set `login_url_cb` for browser approval |
 | `device_name` | Auto-generated | Device hostname (`esp32-XXYYZZ` from MAC, or `prefix-IMEI` for cellular) |
 | `enable_derp` | `true` | Enable DERP relay |
 | `enable_disco` | `true` | Enable DISCO path discovery |
 | `enable_stun` | `true` | Enable STUN NAT discovery |
 | `max_peers` | `16` | Maximum simultaneous active WireGuard tunnels (tailnet can have 300+ peers) |
 | `priority_peer_ip` | `0` | VPN IP of priority peer (guaranteed WG slot) |
+| `derp_target_peer_ip` | `0` | Prefer the relay advertised by this peer in the full map. Use `tailtiny_parse_ip()` to supply the address in host byte order |
+| `disable_config_httpd` | `false` | Skip the built-in configuration server and its saved overrides when the application owns configuration |
+| `login_url_cb` | `NULL` | Receives a hosted Tailscale approval URL on the coordination task |
+| `login_url_context` | `NULL` | Passed to `login_url_cb` |
 | `disco_heartbeat_ms` | `3000` | DISCO keepalive interval |
 | `stun_interval_ms` | `23000` | STUN re-probe interval |
 | `ctrl_watchdog_ms` | `120000` | Reconnect when the control long-poll delivers nothing (not even its ~1/min keepalive) for this long. Keep it above about 70000 |
 | `wifi_tx_power_dbm` | `0` (default) | WiFi TX power in dBm |
+
+### Application-owned enrollment
+
+To enroll through a browser, omit the auth key and supply a login URL callback. The callback receives an HTTPS URL on `login.tailscale.com`. Copy the URL before returning if another task will display it. Keep the callback short because it runs on the coordination task. TailTiny follows up with Tailscale after browser approval and reuses its saved keys on later starts.
+
+`tailtiny_has_saved_identity()` checks for the stored machine, WireGuard, and DISCO private keys. To forget them, stop and destroy every TailTiny instance before calling `tailtiny_forget_identity()`. The function erases the local identity, cached peers, and saved relay preference. Built-in configuration is stored separately and remains available. Remove the reader separately in the tailnet admin console if you also want to remove its server-side registration.
+
+When a target peer has no advertised relay, TailTiny uses normal DERP selection. With an advertised relay it retries available nodes within the selected region.
+
+`CONFIG_ML_LOG_TASK_RESOURCES=1` enables optional heap and stack measurements at relay connection and task exit. Embedded applications can set this build definition during device verification.
 
 ### Kconfig Options (`idf.py menuconfig`)
 

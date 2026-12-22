@@ -45,6 +45,19 @@ typedef struct {
     uint32_t disco_heartbeat_ms;    /* DISCO keepalive interval (default: 3000) */
     uint32_t stun_interval_ms;      /* STUN re-probe interval (default: 23000) */
     uint32_t ctrl_watchdog_ms;      /* Control plane watchdog timeout (default: 120000) */
+
+    /* Prefer this peer's DERP from the initial map; 0 uses normal selection.
+     * VPN IP in host byte order, as returned by tailtiny_parse_ip(). */
+    uint32_t derp_target_peer_ip;
+
+    /* The application owns enrollment and settings. Skip the configuration
+     * server and its saved overrides when set. */
+    bool disable_config_httpd;
+
+    /* With an empty auth key, receive the hosted login URL on the coord task.
+     * The URL is valid only until the callback returns. */
+    void (*login_url_cb)(const char *url, void *context);
+    void *login_url_context;
 } tailtiny_config_t;
 
 /* Peer info (read-only snapshot) */
@@ -83,6 +96,12 @@ typedef void (*tailtiny_data_cb_t)(tailtiny_t *ml, uint32_t src_ip, const uint8_
  * After reset, next tailtiny_init() will generate fresh keys.
  */
 esp_err_t tailtiny_factory_reset(void);
+
+/** Check that the saved machine, WireGuard and DISCO private keys are present. */
+bool tailtiny_has_saved_identity(void);
+
+/** Erase the saved identity and peer cache. All instances must be destroyed first. */
+esp_err_t tailtiny_forget_identity(void);
 
 /**
  * @brief Initialize TailTiny
@@ -378,6 +397,9 @@ int tailtiny_tcp_recv(tailtiny_tcp_socket_t *sock, void *buffer, size_t len,
  * @brief Check if TCP connection is still alive
  */
 bool tailtiny_tcp_is_connected(const tailtiny_tcp_socket_t *sock);
+
+/** Borrow the lwIP descriptor. The TailTiny socket retains ownership. */
+int tailtiny_tcp_fd(const tailtiny_tcp_socket_t *sock);
 
 /**
  * @brief Close TCP connection and free resources

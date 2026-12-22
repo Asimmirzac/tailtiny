@@ -97,6 +97,17 @@ static esp_err_t flush_table(void) {
     return err;
 }
 
+esp_err_t ml_peer_nvs_erase_saved(void) {
+    if (s_initialized) return ESP_ERR_INVALID_STATE;
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(PEER_NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    err = nvs_erase_all(nvs);
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
+
 esp_err_t ml_peer_nvs_init(void) {
     if (s_initialized) return ESP_OK;
 

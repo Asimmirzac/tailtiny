@@ -949,12 +949,20 @@ static int do_h2_preface(tailtiny_t *ml, ml_noise_state_t *noise) {
  * State: REGISTER - Send RegisterRequest, parse RegisterResponse
  * ========================================================================== */
 
-static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
+typedef enum {
+    REGISTER_COMPLETE,
+    REGISTER_RETRY,
+    REGISTER_AWAITING_APPROVAL,
+} register_result_t;
+
+static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, char *login_url, size_t login_url_size) {
+    bool interactive = ml->config.login_url_cb &&
+                       (!ml->config.auth_key || !ml->config.auth_key[0]);
     int64_t t_reg_start = esp_timer_get_time();
 
     /* Build RegisterRequest JSON */
     cJSON *root = cJSON_CreateObject();
-    if (!root) return -1;
+    if (!root) return REGISTER_RETRY;
 
     cJSON_AddNumberToObject(root, "Version", ML_CTRL_PROTOCOL_VER);
 
@@ -970,6 +978,11 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
         cJSON *auth = cJSON_CreateObject();
         cJSON_AddStringToObject(auth, "AuthKey", ml->config.auth_key);
         cJSON_AddItemToObject(root, "Auth", auth);
+    }
+
+    if (interactive && login_url[0] && !cJSON_AddStringToObject(root, "Followup", login_url)) {
+        cJSON_Delete(root);
+        return REGISTER_RETRY;
     }
 
     /* Hostinfo */
@@ -1019,14 +1032,14 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
 
     char *json_str = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
-    if (!json_str) return -1;
+    if (!json_str) return REGISTER_RETRY;
 
     size_t json_len = strlen(json_str);
     ESP_LOGI(TAG, "RegisterRequest: %d bytes", (int)json_len);
 
     /* Build HTTP/2 HEADERS + DATA frames */
     uint8_t *h2_buf = ml_psram_malloc(json_len + 512);
-    if (!h2_buf) { free(json_str); return -1; }
+    if (!h2_buf) { free(json_str); return REGISTER_RETRY; }
 
     int h2_pos = 0;
 
@@ -1035,7 +1048,7 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
                                               "POST", "/machine/register",
                                               CTRL_HOST(ml), "application/json",
                                               1, false);
-    if (hdr_len < 0) { free(json_str); free(h2_buf); return -1; }
+    if (hdr_len < 0) { free(json_str); free(h2_buf); return REGISTER_RETRY; }
     h2_pos += hdr_len;
 
     /* DATA frame (JSON body, END_STREAM) */
@@ -1043,13 +1056,13 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
                                             (uint8_t *)json_str, json_len,
                                             1, true);
     free(json_str);
-    if (data_len < 0) { free(h2_buf); return -1; }
+    if (data_len < 0) { free(h2_buf); return REGISTER_RETRY; }
     h2_pos += data_len;
 
     /* Encrypt and send as one Noise frame */
     if (noise_send(ml, noise, h2_buf, h2_pos) < 0) {
         free(h2_buf);
-        return -1;
+        return REGISTER_RETRY;
     }
     free(h2_buf);
 
@@ -1062,11 +1075,11 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
      * well under 1KB; these buffers used to be 16KB + 8KB, which made
      * re-registering fail on a board with little RAM left. */
     uint8_t *h2_resp = ml_psram_malloc(ML_REG_H2_BUF_SIZE);
-    if (!h2_resp) return -1;
+    if (!h2_resp) return REGISTER_RETRY;
     size_t h2_resp_len = 0;
 
     uint8_t *resp_buf = ml_psram_malloc(ML_REG_JSON_BUF_SIZE);
-    if (!resp_buf) { free(h2_resp); return -1; }
+    if (!resp_buf) { free(h2_resp); return REGISTER_RETRY; }
     size_t resp_total = 0;
 
     /* Accumulate Noise frames into H2 buffer.
@@ -1155,23 +1168,16 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
     if (resp_total == 0) {
         ESP_LOGW(TAG, "No DATA frame in RegisterResponse");
         free(resp_buf);
-        /* Not fatal - server may just return headers-only 200 */
-        return 0;
+        return interactive ? REGISTER_RETRY : REGISTER_COMPLETE;
+    }
+
+    if (interactive && !got_register_end) {
+        free(resp_buf);
+        return REGISTER_RETRY;
     }
 
     uint8_t *json_data = resp_buf;
     size_t json_data_len = resp_total;
-
-    /* Hex dump first 32 bytes for debugging prefix issues */
-    {
-        int dump = json_data_len < 32 ? (int)json_data_len : 32;
-        char hexbuf[97];
-        for (int i = 0; i < dump; i++) {
-            sprintf(hexbuf + i * 3, "%02x ", json_data[i]);
-        }
-        hexbuf[dump * 3] = '\0';
-        ESP_LOGI(TAG, "RegisterResponse first %d bytes (hex): %s", dump, hexbuf);
-    }
 
     /* Find start of JSON - skip any binary prefix */
     char *parse_start = (char *)json_data;
@@ -1190,7 +1196,7 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
     } else if (json_offset < 0) {
         ESP_LOGW(TAG, "No '{' found in RegisterResponse data");
         free(resp_buf);
-        return 0;
+        return interactive ? REGISTER_RETRY : REGISTER_COMPLETE;
     }
 
     /* Null-terminate for cJSON */
@@ -1200,10 +1206,9 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
     cJSON *resp_json = cJSON_Parse(parse_start);
     if (!resp_json) {
         ESP_LOGW(TAG, "Failed to parse RegisterResponse JSON (len=%d)", (int)parse_len);
-        ESP_LOGW(TAG, "First 100 chars: %.100s", parse_start);
         parse_start[parse_len] = saved;
         free(resp_buf);
-        return 0;  /* Not fatal - we'll get peers in MapResponse */
+        return interactive ? REGISTER_RETRY : REGISTER_COMPLETE;
     }
     parse_start[parse_len] = saved;
     free(resp_buf);
@@ -1212,21 +1217,34 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
      * why here; otherwise the only symptom is "MapRequest failed" forever. */
     cJSON *reg_err = cJSON_GetObjectItem(resp_json, "Error");
     if (cJSON_IsString(reg_err) && reg_err->valuestring[0]) {
-        ESP_LOGE(TAG, "Registration rejected by the control server: %s", reg_err->valuestring);
+        ESP_LOGE(TAG, "Registration rejected by the control server");
         cJSON_Delete(resp_json);
-        return -1;
+        return REGISTER_RETRY;
     }
     cJSON *auth_url = cJSON_GetObjectItem(resp_json, "AuthURL");
     if (cJSON_IsString(auth_url) && auth_url->valuestring[0]) {
-        ESP_LOGE(TAG, "Registration needs a login: the auth key is invalid, expired, or "
-                      "already used (non-reusable). Create a new key, or log in at %s",
-                 auth_url->valuestring);
+        const char *url = auth_url->valuestring;
+        const char *prefix = "https://login.tailscale.com/";
+        size_t len = strlen(url);
+        if (!interactive || strncmp(url, prefix, strlen(prefix)) != 0 ||
+            len >= login_url_size) {
+            ESP_LOGW(TAG, "Registration requires login or returned an invalid login URL");
+            cJSON_Delete(resp_json);
+            return REGISTER_RETRY;
+        }
+        if (strcmp(login_url, url) != 0) {
+            memcpy(login_url, url, len + 1);
+            ml->config.login_url_cb(login_url, ml->config.login_url_context);
+        }
         cJSON_Delete(resp_json);
-        return -1;
+        return REGISTER_AWAITING_APPROVAL;  /* Reconnect before sending Followup on stream 1. */
+    }
+    if (interactive && !cJSON_IsTrue(cJSON_GetObjectItem(resp_json, "MachineAuthorized"))) {
+        cJSON_Delete(resp_json);
+        return REGISTER_RETRY;
     }
     if (cJSON_IsFalse(cJSON_GetObjectItem(resp_json, "MachineAuthorized"))) {
-        ESP_LOGW(TAG, "Device is waiting for approval: approve it at "
-                      "https://login.tailscale.com/admin/machines");
+        ESP_LOGW(TAG, "Device is waiting for approval");
     }
 
     /* Extract our VPN IP from Node.Addresses */
@@ -1289,7 +1307,7 @@ static int do_register(tailtiny_t *ml, ml_noise_state_t *noise) {
     int64_t t_reg_done = esp_timer_get_time();
     ESP_LOGI(TAG, "[TIMING] Register total: %ld ms", (long)((t_reg_done - t_reg_start) / 1000));
 
-    return 0;
+    return REGISTER_COMPLETE;
 }
 
 /* ============================================================================
@@ -1784,6 +1802,47 @@ static void parse_derp_region(tailtiny_t *ml, cJSON *region_obj) {
     ml->derp_region_count++;
 }
 
+/* Select only a relay represented by a usable node in the current DERP map. */
+static uint16_t target_derp_from_map(tailtiny_t *ml, cJSON *root) {
+    if (!ml->config.derp_target_peer_ip) return 0;
+    cJSON *peers = cJSON_GetObjectItem(root, "Peers");
+    if (!cJSON_IsArray(peers)) return 0;
+    cJSON *peer;
+    cJSON_ArrayForEach(peer, peers) {
+        cJSON *addresses = cJSON_GetObjectItem(peer, "Addresses");
+        cJSON *address;
+        bool match = false;
+        cJSON_ArrayForEach(address, addresses) {
+            unsigned a, b, c, d;
+            if (cJSON_IsString(address) &&
+                sscanf(address->valuestring, "%u.%u.%u.%u", &a, &b, &c, &d) == 4 &&
+                a <= 255 && b <= 255 && c <= 255 && d <= 255 &&
+                ((a << 24) | (b << 16) | (c << 8) | d) == ml->config.derp_target_peer_ip) {
+                match = true;
+                break;
+            }
+        }
+        if (!match) continue;
+        unsigned region = 0;
+        cJSON *home = cJSON_GetObjectItem(peer, "HomeDERP");
+        if (cJSON_IsNumber(home) && home->valueint > 0) region = (unsigned)home->valueint;
+        else {
+            cJSON *legacy = cJSON_GetObjectItem(peer, "DERP");
+            if (cJSON_IsString(legacy)) sscanf(legacy->valuestring, "127.3.3.40:%u", &region);
+        }
+        if (region == 0 || region > UINT16_MAX) return 0;
+        for (int i = 0; i < ml->derp_region_count; i++) {
+            if (ml->derp_regions[i].region_id != region) continue;
+            for (int j = 0; j < ml->derp_regions[i].node_count; j++) {
+                ml_derp_node_t *node = &ml->derp_regions[i].nodes[j];
+                if (!node->stun_only && node->hostname[0]) return (uint16_t)region;
+            }
+        }
+        return 0;
+    }
+    return 0;
+}
+
 /* Parse DERPMap straight from the MapResponse text, one region at a time.
  * The DERPMap is most of a MapResponse (~75% for a small tailnet); building
  * a DOM for one region at a time instead of the whole map keeps the peak
@@ -2269,6 +2328,18 @@ static int do_fetch_peers(tailtiny_t *ml, ml_noise_state_t *noise) {
                 parse_derp_region(ml, region_obj);
             }
             ESP_LOGI(TAG, "DERPMap: parsed %d regions", ml->derp_region_count);
+        }
+    }
+
+    if (ml->config.derp_target_peer_ip) {
+        uint16_t target = target_derp_from_map(ml, map_json);
+        uint16_t previous = __atomic_exchange_n(&ml->derp_target_region, target, __ATOMIC_RELAXED);
+        if (target) ESP_LOGI(TAG, "Target peer DERP region: %u", target);
+        else ESP_LOGW(TAG, "Target peer DERP unavailable; using normal selection");
+        /* Notify even during a relay handshake or network rebind. */
+        if (target != previous) {
+            xEventGroupSetBits(ml->events, ML_EVT_DERP_RECONNECT);
+            ml_derp_wake(ml);
         }
     }
 
@@ -2882,6 +2953,7 @@ void ml_coord_task(void *arg) {
      * only shows the node as online while that stream is open. */
     uint64_t last_map_rx_ms = ml_get_time_ms();
     int reconnect_attempts = 0;
+    char login_url[256] = {0};
 
     /* Noise protocol state - owned exclusively by this task */
     ml_noise_state_t noise = {0};
@@ -3004,13 +3076,15 @@ void ml_coord_task(void *arg) {
 
         case COORD_REGISTER:
             ESP_LOGI(TAG, "Registering...");
-            if (do_register(ml, &noise) < 0) {
-                ESP_LOGE(TAG, "Registration failed");
+            register_result_t registration = do_register(ml, &noise, login_url, sizeof(login_url));
+            if (registration != REGISTER_COMPLETE) {
+                if (registration == REGISTER_RETRY) ESP_LOGW(TAG, "Registration failed; retrying");
                 ml_close_sock(ml->coord_sock);
                 ml->coord_sock = -1;
                 state = COORD_RECONNECTING;
                 break;
             }
+            login_url[0] = '\0';
             state = COORD_FETCH_PEERS;
             break;
 

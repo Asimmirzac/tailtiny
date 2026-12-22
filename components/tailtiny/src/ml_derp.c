@@ -537,6 +537,8 @@ esp_err_t ml_derp_queue_send(tailtiny_t *ml, const uint8_t *dest_key,
  * Unified DERP I/O Task
  * ========================================================================== */
 
+static esp_err_t derp_connect(tailtiny_t *ml, unsigned attempt);
+
 void ml_derp_tx_task(void *arg) {
     tailtiny_t *ml = (tailtiny_t *)arg;
     ESP_LOGI(TAG, "DERP I/O task started (Core %d)", xPortGetCoreID());
@@ -586,6 +588,7 @@ void ml_derp_tx_task(void *arg) {
         /* ---- Handle DERP connect request from coord task ---- */
         {
             EventBits_t bits = xEventGroupGetBits(ml->events);
+            const bool relay_was_wanted = derp_wanted;
             if (bits & ML_EVT_DERP_CONNECT_REQ) {
                 xEventGroupClearBits(ml->events, ML_EVT_DERP_CONNECT_REQ);
                 if (!ml->derp.connected) {
@@ -603,12 +606,12 @@ void ml_derp_tx_task(void *arg) {
                 ml_derp_disconnect(ml);
                 verbose_phase = false;
                 derp_wanted = true;
-                derp_next_try_ms = ml_get_time_ms() + 1000;
+                derp_next_try_ms = relay_was_wanted ? ml_get_time_ms() + 1000 : 0;
                 derp_backoff_ms = 2000;
                 derp_attempt = 0;
             }
             if (derp_wanted && !ml->derp.connected && !derp_regions_measured &&
-                ml->derp_region_count > 0 && !ml_at_socket_is_ready()) {
+                ml->derp_region_count > 0 && !ml_target_derp_region(ml) && !ml_at_socket_is_ready()) {
                 derp_regions_measured = true;
                 uint16_t current = ML_PREFERRED_DERP(ml);
                 int64_t closest_us, current_us;
@@ -631,7 +634,7 @@ void ml_derp_tx_task(void *arg) {
             }
             if (derp_wanted && !ml->derp.connected && ml_get_time_ms() >= derp_next_try_ms) {
                 derp_attempt++;
-                if (ml_derp_connect(ml) == ESP_OK) {
+                if (derp_connect(ml, derp_attempt - 1) == ESP_OK) {
                     connected_since_ms = ml_get_time_ms();
                     verbose_phase = true;
                     derp_attempt = 0;
@@ -865,28 +868,24 @@ static void derp_connect_abort(tailtiny_t *ml, int sock) {
     ml->derp.sockfd = -1;
 }
 
-esp_err_t ml_derp_connect(tailtiny_t *ml) {
-    /* Determine DERP host/port from DERPMap with node failover.
-     * Always start from node 0 (the first/preferred node in the DERPMap).
-     * Only rotate to a different node after a SUCCESSFUL connection drops,
-     * NOT on connection failure (to avoid bouncing between nodes). */
+static esp_err_t derp_connect(tailtiny_t *ml, unsigned attempt) {
+    /* Retry other nodes in the target peer's region when one is unreachable. */
     const char *derp_host = ML_DERP_HOST;
     int derp_port = ML_DERP_PORT;
 
-    if (ml->derp_region_count > 0 && ml->derp_home_region > 0) {
+    const uint16_t target = ml_target_derp_region(ml);
+    const uint16_t region = target ? target : ml->derp_home_region;
+    if (ml->derp_region_count > 0 && region > 0) {
         for (int i = 0; i < ml->derp_region_count; i++) {
-            if (ml->derp_regions[i].region_id == ml->derp_home_region) {
-                /* Always use the first non-stun-only node (preferred node).
-                 * This ensures we connect to the same node as most peers. */
-                for (int attempt = 0; attempt < ml->derp_regions[i].node_count; attempt++) {
-                    if (!ml->derp_regions[i].nodes[attempt].stun_only &&
-                        ml->derp_regions[i].nodes[attempt].hostname[0]) {
-                        derp_host = ml->derp_regions[i].nodes[attempt].hostname;
-                        if (ml->derp_regions[i].nodes[attempt].derp_port > 0) {
-                            derp_port = ml->derp_regions[i].nodes[attempt].derp_port;
-                        }
-                        break;
-                    }
+            if (ml->derp_regions[i].region_id == region) {
+                const ml_derp_region_t *relay = &ml->derp_regions[i];
+                const unsigned offset = target ? attempt : 0;
+                for (unsigned j = 0; j < relay->node_count; ++j) {
+                    const ml_derp_node_t *node = &relay->nodes[(offset + j) % relay->node_count];
+                    if (node->stun_only || !node->hostname[0]) continue;
+                    derp_host = node->hostname;
+                    if (node->derp_port > 0) derp_port = node->derp_port;
+                    break;
                 }
                 break;
             }
@@ -896,7 +895,7 @@ esp_err_t ml_derp_connect(tailtiny_t *ml) {
     int64_t t_derp_start = esp_timer_get_time();
 
     ESP_LOGI(TAG, "Connecting to DERP %s:%d (region %d)",
-             derp_host, derp_port, ml->derp_home_region ? ml->derp_home_region : ML_DERP_REGION);
+             derp_host, derp_port, region ? region : ML_DERP_REGION);
 
     /* DNS resolve — accept IPv4 or IPv6 (carrier may be IPv6-only) */
     struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
@@ -1278,6 +1277,9 @@ esp_err_t ml_derp_connect(tailtiny_t *ml) {
              (t_derp_tls - t_derp_tcp) / 1000,
              (t_derp_done - t_derp_tls) / 1000);
     ESP_LOGI(TAG, "DERP handshake complete, connected");
+#if CONFIG_ML_LOG_TASK_RESOURCES
+    ml_log_task_resources("relay connected");
+#endif
     return ESP_OK;
 }
 

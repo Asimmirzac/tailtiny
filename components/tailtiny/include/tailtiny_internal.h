@@ -407,6 +407,8 @@ struct tailtiny_s {
     /* Lowest-latency DERP region we measured (0 = not measured yet). Reported
      * as PreferredDERP and used as our home region; kept in NVS. */
     volatile uint16_t derp_preferred_region;
+    /* Session-only target relay, selected from the initial full peer map. */
+    uint16_t derp_target_region;
 
     /* Serialises the two biggest transient heap users (MapResponse parse in
      * coord, DERP TLS handshake in derp_tx) so their peaks never stack. */
@@ -528,8 +530,19 @@ struct tailtiny_s {
 #endif
 };
 
-/* PreferredDERP to report: measured region, else the compiled-in default */
-#define ML_PREFERRED_DERP(ml)     ((ml)->derp_preferred_region ? (ml)->derp_preferred_region : ML_DERP_REGION)
+static inline uint16_t ml_target_derp_region(const tailtiny_t *ml) {
+    return __atomic_load_n(&ml->derp_target_region, __ATOMIC_RELAXED);
+}
+
+/* Advertise the relay that this session uses. */
+static inline uint16_t ml_preferred_derp(const tailtiny_t *ml) {
+    uint16_t target = ml_target_derp_region(ml);
+    if (target) return target;
+    uint16_t preferred = ml->derp_preferred_region;
+    return preferred ? preferred : ML_DERP_REGION;
+}
+
+#define ML_PREFERRED_DERP(ml) ml_preferred_derp(ml)
 
 /* Hold ml->heavy_mem_lock around a heap-hungry step. Waits at most 15 s, then
  * proceeds anyway so a stuck holder can never block connecting.
@@ -622,7 +635,6 @@ void ml_net_io_task(void *arg);
 
 /* ml_derp.c */
 void ml_derp_tx_task(void *arg);
-esp_err_t ml_derp_connect(tailtiny_t *ml);
 void ml_save_preferred_derp(tailtiny_t *ml);   /* tailtiny.c */
 void ml_derp_disconnect(tailtiny_t *ml);
 esp_err_t ml_derp_queue_send(tailtiny_t *ml, const uint8_t *dest_key,
@@ -682,6 +694,7 @@ void ml_peer_nvs_deinit(void);
 esp_err_t ml_peer_nvs_save(const ml_peer_t *peer);
 int ml_peer_nvs_load_all(ml_peer_t *peers, int max_peers);
 esp_err_t ml_peer_nvs_clear(void);
+esp_err_t ml_peer_nvs_erase_saved(void);
 esp_err_t ml_peer_nvs_remove(const uint8_t *public_key);
 
 /* tailtiny.c: a task's last touch of the instance, right before vTaskDelete(NULL).
@@ -691,6 +704,9 @@ esp_err_t ml_peer_nvs_remove(const uint8_t *public_key);
 #define ML_TASK_BIT_COORD   (1u << 2)
 #define ML_TASK_BIT_WG_MGR  (1u << 3)
 void ml_task_exit(tailtiny_t *ml, uint32_t bit);
+#if CONFIG_ML_LOG_TASK_RESOURCES
+void ml_log_task_resources(const char *phase);
+#endif
 
 #ifdef CONFIG_ML_ZERO_COPY_WG
 /* ml_zerocopy.c */
