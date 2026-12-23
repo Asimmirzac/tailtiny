@@ -166,13 +166,15 @@ echo "hello" | nc -u 100.x.y.z 9000      # the example echoes it back
    tailtiny_udp_send(sock, tailtiny_parse_ip("100.64.0.5"), 9000, "hi", 2);
    ```
 
+No auth key to put in the firmware? Leave `auth_key` empty and set `login_url_cb`: it gets a Tailscale login link to show, and the device joins once you approve it in a browser (since v3.4.0).
+
 [`examples/basic_connect/main/main.c`](examples/basic_connect/main/main.c) is a complete, working program. The full API is in the [reference](docs/REFERENCE.md#api-reference).
 
 ---
 
 ## What this fork fixes
 
-Compared with MicroLink v2.1.0, the version TailTiny was forked from (latest TailTiny release: [v3.3.0](https://github.com/Asimmimx/tailtiny/releases/tag/v3.3.0)). MicroLink v2.3.0 has since fixed many of the same problems, some of them with TailTiny's fixes. Unless an item says otherwise, it was checked on an ESP32-C3 without PSRAM, and the numbers are from there:
+Compared with MicroLink v2.1.0, the version TailTiny was forked from (latest TailTiny release: [v3.4.0](https://github.com/Asimmimx/tailtiny/releases/tag/v3.4.0)). MicroLink v2.3.0 has since fixed many of the same problems, some of them with TailTiny's fixes. Unless an item says otherwise, it was checked on an ESP32-C3 without PSRAM, and the numbers are from there:
 
 - **Security fixes from MicroLink's and other forks' audits (v3.3.0).** A forged WireGuard cookie reply or DISCO pong could redirect a peer's traffic; a tailnet peer could crash the device by naming a tailnet address as its endpoint; anyone who could send to the device's UDP port could keep it busy with DISCO key derivations or set the public address it advertises through a fake STUN reply. The optional config web UI now needs a password and only answers on the tailnet address. Details: [CHANGELOG](CHANGELOG.md#v330-2026-11-19).
 

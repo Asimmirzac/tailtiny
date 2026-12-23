@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v3.4.0 (2026-12-23)
+
+A device can now join from a login link instead of an auth key, and it renews an expired node key by itself.
 
 ### Added ([#18](https://github.com/Asimmimx/tailtiny/pull/18), José Ulises Niño Rivera)
 
@@ -17,11 +19,23 @@
 ### Fixes
 
 - **An expired node key is replaced.** Tailscale wants a new key then, sent with the old one, and says so with `NodeKeyExpired`; TailTiny ignored that and kept registering with the expired key. It now registers a new key, with the auth key or through `login_url_cb`, saves it once the server has accepted it, and switches WireGuard and the relay over without a restart. An expiry announced while connected is noticed too.
+- **A login URL that stopped working is replaced.** The control server can refuse one in plain text instead of JSON; TailTiny logged only "Registration failed" and kept sending the same URL until a reboot. It now logs what the server said, tries the URL once more (a single refusal can come just as the login is approved), and then asks for a new one.
 - The WireGuard interface gets its own lwIP index, and its timer is cancelled on lwIP's thread (#18).
 
 ### Tests
 
 - New `check_register.py`: `do_register()` against scripted server answers. `check_wg_roaming.py` also changes the private key of a running interface.
+
+### How it was checked
+
+On an ESP32-C3 without PSRAM, against v3.3.0 with the same test firmware. The TCP and key-switch runs were made before the login URL fix above, which only touches registration:
+
+- **Browser login, start to finish:** the URL arrived about 1.3 s after start; once it was approved in the browser the device joined the tailnet and echoed 15 of 15 packets. After a reboot it connected in 10.7 s without a URL, with the same address, and echoed 15 of 15 again. Started with a login URL the server never issued, and with one already used, it got a new one within seconds.
+- **TCP:** 30 of 30 connects (idle, after a rebind, after a stop and start), with 64 KB echoed intact each time, in both versions. With the VPN address missing, v3.3.0 still opened the socket; this release refuses.
+- **Switching the node key while running** (simulated, with the same key): 29 of 30 echoes, then 10 of 10 TCP connects.
+- **Light sleep**, two runs each, taken in turns: 72.4% and 72.6% asleep, against 71.2% and 70.5% for v3.3.0.
+- `basic_connect` builds for every WiFi chip on ESP-IDF 5.3 (ESP32, S2, S3, C2, C3, C6) and 6.1.1 (those plus C5, C61 and S31), checked before the login URL fix; the host tests pass with it.
+- Not run on hardware: a real key expiry, a plain-text refusal repeated until the URL is dropped (host test only), `derp_target_peer_ip`, and a second default route such as PPP.
 
 ## v3.3.0 (2026-11-19)
 
