@@ -232,6 +232,25 @@ static void test_browser_login(void) {
     CHECK(answer(GOOD) == REGISTER_COMPLETE && ctx.login_url[0] == 0);
     CHECK(g_replaced == 0);
 
+    /* Seen on hardware as the login was approved: a plain-text error, then
+     * the same URL is accepted */
+    CHECK(answer(LOGIN(URL1)) == REGISTER_AWAITING_APPROVAL && g_urls == 4);
+    CHECK(answer("some plain error 123\n") == REGISTER_AWAITING_APPROVAL);
+    CHECK(logged("answered the registration with: some plain error 123") && !logged("E "));
+    CHECK(answer(GOOD) == REGISTER_COMPLETE && strcmp(sent("Followup"), URL1) == 0);
+
+    /* A URL that is gone is refused every time: it must not be kept forever.
+     * A held follow-up in between means it still works */
+    CHECK(answer(LOGIN(URL1)) == REGISTER_AWAITING_APPROVAL && g_urls == 5);
+    CHECK(answer("gone") == REGISTER_AWAITING_APPROVAL);
+    CHECK(answer(NULL) == REGISTER_AWAITING_APPROVAL);
+    CHECK(answer("gone") == REGISTER_AWAITING_APPROVAL && ctx.login_url[0]);
+    CHECK(answer("no such login: " URL1) == REGISTER_AWAITING_APPROVAL && !ctx.login_url[0]);
+    CHECK(!logged("secret1"));
+    CHECK(answer(LOGIN(URL2)) == REGISTER_AWAITING_APPROVAL && g_urls == 6);
+    CHECK(!cJSON_HasObjectItem(g_request, "Followup") && strcmp(g_url, URL2) == 0);
+    CHECK(answer(GOOD) == REGISTER_COMPLETE);
+
     /* Logged in, but the tailnet wants an admin's approval too */
     CHECK(answer("{\"MachineAuthorized\":false}") == REGISTER_AWAITING_APPROVAL);
     CHECK(logged("approve it at"));

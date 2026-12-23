@@ -959,6 +959,7 @@ typedef enum {
 /* What carries over from one registration attempt to the next (coord task only) */
 typedef struct {
     char login_url[256];        /* login the user hasn't completed yet, "" = none */
+    int followup_refused;       /* times in a row the server refused login_url */
     /* An expired node key can't be renewed: the server wants a new one, sent
      * along with the old. It replaces ml->wg_* (and the saved one) only once
      * the server has accepted it, so a reboot meanwhile starts over from the
@@ -976,6 +977,31 @@ static void begin_key_rotation(register_ctx_t *ctx) {
     ml_generate_keypair(ctx->new_private_key, ctx->new_public_key);
     ctx->rotating = true;
     ctx->login_url[0] = '\0';   /* it was for the old key */
+}
+
+/* The server says some errors in plain text instead of a RegisterResponse.
+ * One can come just as the user approves the login, and the same URL then
+ * works on the next try; but a URL that is gone is refused every time, so the
+ * second refusal in a row drops it and the next attempt starts afresh. */
+static register_result_t plain_text_answer(register_ctx_t *ctx, const uint8_t *data, size_t len,
+                                           bool followup, register_result_t no_answer) {
+    char text[81];
+    size_t n = 0;
+    while (n < len && n < sizeof(text) - 1 && data[n] >= 0x20 && data[n] < 0x7F) {
+        text[n] = (char)data[n];
+        n++;
+    }
+    text[n] = '\0';
+    /* A login URL must not reach the log */
+    ESP_LOGW(TAG, "The control server answered the registration with: %s",
+             strstr(text, "/a/") ? "(a login URL)" : text);
+    if (!followup) return no_answer;
+    if (++ctx->followup_refused >= 2) {
+        ESP_LOGW(TAG, "The login URL no longer works, asking for a new one");
+        ctx->login_url[0] = '\0';
+        ctx->followup_refused = 0;
+    }
+    return REGISTER_AWAITING_APPROVAL;
 }
 
 static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, register_ctx_t *ctx) {
@@ -1207,7 +1233,10 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, re
         free(resp_buf);
         /* The server holds a Followup until the login is done, longer than
          * our read timeout: ask again with the same URL */
-        if (followup) return REGISTER_AWAITING_APPROVAL;
+        if (followup) {
+            ctx->followup_refused = 0;
+            return REGISTER_AWAITING_APPROVAL;
+        }
         ESP_LOGW(TAG, "No DATA frame in RegisterResponse");
         return no_answer;
     }
@@ -1235,9 +1264,9 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, re
         parse_start += json_offset;
         parse_len -= json_offset;
     } else if (json_offset < 0) {
-        ESP_LOGW(TAG, "No '{' found in RegisterResponse data");
+        register_result_t result = plain_text_answer(ctx, json_data, json_data_len, followup, no_answer);
         free(resp_buf);
-        return no_answer;
+        return result;
     }
 
     /* Null-terminate for cJSON */
@@ -1293,6 +1322,7 @@ static register_result_t do_register(tailtiny_t *ml, ml_noise_state_t *noise, re
         }
         if (strcmp(ctx->login_url, url) != 0) {
             memcpy(ctx->login_url, url, len + 1);
+            ctx->followup_refused = 0;
             ESP_LOGI(TAG, "Login URL received, passing it to login_url_cb");
             ml->config.login_url_cb(ctx->login_url, ml->config.login_url_context);
         }

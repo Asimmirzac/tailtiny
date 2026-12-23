@@ -23,7 +23,7 @@ import tempfile
 from check_coord_robustness import (CC, HERE, SRC, build_and_run, cjson_dir, extract_define,
                                     extract_function, read)
 
-FUNCS = ['bytes_to_hex', 'has_auth_key', 'begin_key_rotation', 'do_register']
+FUNCS = ['bytes_to_hex', 'has_auth_key', 'begin_key_rotation', 'plain_text_answer', 'do_register']
 
 
 def main():
