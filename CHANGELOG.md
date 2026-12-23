@@ -300,7 +300,7 @@ Checked on an ESP32-C3 without PSRAM (ESP-IDF v5.3.2) on a 6-device tailnet, wit
 
 ## v2.2.0: maintained fork (2026-10-05)
 
-First release of [Asimmimx/microlink](https://github.com/Asimmirzac/microlink), a maintained fork of [CamM2325/microlink](https://github.com/CamM2325/microlink) v2.1.0.
+First release of [Asimmimx/microlink](https://github.com/Asimmirzac/tailtiny), a maintained fork of [CamM2325/microlink](https://github.com/CamM2325/microlink) v2.1.0.
 
 Every fix below was checked on real hardware (ESP32-C3 without PSRAM, ESP-IDF v5.3.2), usually by reproducing the bug first and then measuring before and after. Each one is a separate commit. Upstream pull requests were not merged; where one existed, the bug was reproduced here and the fix written and tested independently.
 
