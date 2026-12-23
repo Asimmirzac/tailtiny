@@ -4,7 +4,7 @@
 
 A device can now join from a login link instead of an auth key, and it renews an expired node key by itself.
 
-### Added ([#18](https://github.com/Asimmimx/tailtiny/pull/18), José Ulises Niño Rivera)
+### Added ([#18](https://github.com/Asimmirzac/tailtiny/pull/18), José Ulises Niño Rivera)
 
 - **Browser login instead of an auth key.** Leave `auth_key` empty and set `login_url_cb`: it gets a `https://login.tailscale.com/...` URL to show, and TailTiny joins once it's approved. Later boots reuse the saved keys.
 - `tailtiny_has_saved_identity()` and `tailtiny_forget_identity()`.
@@ -99,13 +99,13 @@ New host tests, each checked to fail on the code before its fix:
 - All five examples build with ESP-IDF v5.3.2 with no warnings: `basic_connect` for esp32c3, esp32s3, esp32, esp32c6, esp32s2 and esp32c2, the other four for esp32s3, and `basic_connect` for esp32c3 with the config web UI on. `basic_connect` for esp32c3 also builds with ESP-IDF v5.4.2 with no warnings. ESP-IDF 6.1 isn't installed here; the new CI builds `basic_connect` with it for esp32s3 and esp32c3. The library is about 6 KB larger.
 - All nine host tests pass (`tests/host/`, listed in [TESTING_GUIDE.md](TESTING_GUIDE.md)).
 - On an ESP32-C3 without PSRAM, 3.2.0 against this release with the same test firmware: three boots with device-started traffic (149 of 150 packets arrived in every boot of both); 10 minutes idle with light sleep (71.4% asleep before, 74.6% now); 30 of 30 echoes after idle, after a rebind and after a `tailtiny_stop()` + `tailtiny_start()` in both (the stop in that restart took 256 ms before, 106 ms now; free heap before it was 111 KB before, 127 KB now); `tailtiny_stop()` 115 ms before, 114 ms now; no panics.
-- The config web UI on the same board, 11 of 11 checks: no or a wrong password gets 401 and the right one 200 (page and `/api/monitor`); `Host: evil.example` and a MagicDNS name get 400; a `text/plain` or form POST to `/api/restart` gets 400 and doesn't reboot; an APN of `x"
+- The config web UI on the same board, 11 of 11 checks: no or a wrong password gets 401 and the right one 200 (page and `/api/monitor`); `Host: evil.example` and a MagicDNS name get 400; a `text/plain` or form POST to `/api/restart` gets 400 and doesn't reboot; an APN of `x"
 AT+CFUN=0` gets 400 with the reason; a POST without a password gets 401; the board's WiFi address gets 403. The password is printed once in the boot log.
 - Not run on hardware: cellular and network switching (no modem here), and the forged-packet cases, which the host tests cover.
 
 ## v3.2.0 (2026-11-11)
 
-Fixes for open upstream issues and for bugs fixed in other MicroLink forks: one-way tunnels to peers behind CGNAT ([upstream #18](https://github.com/CamM2325/microlink/issues/18), [#41](https://github.com/CamM2325/microlink/issues/41)), peers the control server removes, endless WireGuard handshake retries, and a `tailtiny_stop()` that could leave tasks running into freed memory. Fixes found in [Csontikka](https://github.com/Csontikka/microlink), [fugo101](https://github.com/fugo101/microlink), [antmanler](https://github.com/antmanler/microlink), [jetkvm](https://github.com/jetkvm/microlink), [cplewes](https://github.com/cplewes/microlink) and [djorr5](https://github.com/djorr5/microlink) were checked against this code and written for it here. Also the idle-power and peer-update work [tozes](https://github.com/tozes) contributed in [#13](https://github.com/Asimmimx/tailtiny/pull/13) to [#17](https://github.com/Asimmimx/tailtiny/pull/17).
+Fixes for open upstream issues and for bugs fixed in other MicroLink forks: one-way tunnels to peers behind CGNAT ([upstream #18](https://github.com/CamM2325/microlink/issues/18), [#41](https://github.com/CamM2325/microlink/issues/41)), peers the control server removes, endless WireGuard handshake retries, and a `tailtiny_stop()` that could leave tasks running into freed memory. Fixes found in [Csontikka](https://github.com/Csontikka/microlink), [fugo101](https://github.com/fugo101/microlink), [antmanler](https://github.com/antmanler/microlink), [jetkvm](https://github.com/jetkvm/microlink), [cplewes](https://github.com/cplewes/microlink) and [djorr5](https://github.com/djorr5/microlink) were checked against this code and written for it here. Also the idle-power and peer-update work [tozes](https://github.com/tozes) contributed in [#13](https://github.com/Asimmirzac/tailtiny/pull/13) to [#17](https://github.com/Asimmirzac/tailtiny/pull/17).
 
 ### Behaviour changes to know about
 
@@ -161,7 +161,7 @@ Fixes for open upstream issues and for bugs fixed in other MicroLink forks: one-
 
 ## v3.1.0 (2026-11-07)
 
-Security fixes for WireGuard and DERP, ESP-IDF 6 support, and automatic light sleep while the tailnet is idle. All of it was contributed by [tozes](https://github.com/tozes) in [#2](https://github.com/Asimmimx/tailtiny/pull/2), [#4](https://github.com/Asimmimx/tailtiny/pull/4) and [#6](https://github.com/Asimmimx/tailtiny/pull/6) to [#12](https://github.com/Asimmimx/tailtiny/pull/12).
+Security fixes for WireGuard and DERP, ESP-IDF 6 support, and automatic light sleep while the tailnet is idle. All of it was contributed by [tozes](https://github.com/tozes) in [#2](https://github.com/Asimmirzac/tailtiny/pull/2), [#4](https://github.com/Asimmirzac/tailtiny/pull/4) and [#6](https://github.com/Asimmirzac/tailtiny/pull/6) to [#12](https://github.com/Asimmirzac/tailtiny/pull/12).
 
 ### Behaviour changes to know about
 
@@ -172,7 +172,7 @@ Security fixes for WireGuard and DERP, ESP-IDF 6 support, and automatic light sl
 
 ### Fixes
 
-- **WireGuard: the timer task and lwIP's thread no longer share keypairs without a lock.** Since the timers moved off lwIP's thread (`wireguardif_periodic()` on the WireGuard manager task), keepalives, handshakes, key expiry and incoming packets ran on that task while lwIP's thread encrypted outgoing data, with nothing between them. A keepalive and a data packet could take the same sending counter (the same ChaCha20-Poly1305 nonce under the same key), and a key could be wiped while a packet was being encrypted with it ([#1](https://github.com/Asimmimx/tailtiny/issues/1)). Each WireGuard device now has a mutex (`wireguard-platform.h`), held for everything that reads or changes keypairs, counters, handshake state and the peer table. Sends happen after it's released, to a copy of the peer's endpoint, because the UDP send waits for lwIP's thread (`ml_tcpip_run()`), which may be waiting for the lock. `tests/host/check_wg_locking.py` checks that rule in `wireguardif.c`; on v3.0.2's file it finds 35 unlocked calls.
+- **WireGuard: the timer task and lwIP's thread no longer share keypairs without a lock.** Since the timers moved off lwIP's thread (`wireguardif_periodic()` on the WireGuard manager task), keepalives, handshakes, key expiry and incoming packets ran on that task while lwIP's thread encrypted outgoing data, with nothing between them. A keepalive and a data packet could take the same sending counter (the same ChaCha20-Poly1305 nonce under the same key), and a key could be wiped while a packet was being encrypted with it ([#1](https://github.com/Asimmirzac/tailtiny/issues/1)). Each WireGuard device now has a mutex (`wireguard-platform.h`), held for everything that reads or changes keypairs, counters, handshake state and the peer table. Sends happen after it's released, to a copy of the peer's endpoint, because the UDP send waits for lwIP's thread (`ml_tcpip_run()`), which may be waiting for the lock. `tests/host/check_wg_locking.py` checks that rule in `wireguardif.c`; on v3.0.2's file it finds 35 unlocked calls.
 - **DERP: the relay's TLS certificate is verified.** The DERP connection used `MBEDTLS_SSL_VERIFY_NONE`, so anyone on the network path could pose as the relay. WireGuard still protected what it carried, but a fake relay could silently drop or delay it. The certificate is now checked against ESP-IDF's certificate bundle and the relay's host name (new `CONFIG_ML_DERP_VERIFY_CERT`, on by default; it needs `MBEDTLS_CERTIFICATE_BUNDLE`, also on by default). Tailscale's relays chain to ISRG Root X1, which the bundle has, from ESP-IDF v5.3.2 on. It links ESP-IDF's certificate bundle: about +70 KB of flash with the default full bundle, +21 KB with `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN`. Turn it off for a self-hosted DERP server with a private certificate. A refused certificate is logged with the reason.
 - **`idf_component.yml` asks for ESP-IDF 5.3 or newer.** It said 5.0, but TailTiny requires `esp_driver_tsens`, which ESP-IDF added in 5.3, so on 5.0 to 5.2 the build stopped at `Failed to resolve component 'esp_driver_tsens'`. The README already says 5.3 or newer.
 
@@ -237,7 +237,7 @@ MicroLink is now **TailTiny**. Only the name changed; the code does the same as 
 | `#include "microlink_internal.h"` | `#include "tailtiny_internal.h"` |
 | `microlink_*` functions and types (`microlink_init()`, `microlink_t`, ...) | `tailtiny_*` (`tailtiny_init()`, `tailtiny_t`, ...) |
 | menuconfig: "MicroLink V2 Configuration" | "TailTiny Configuration" |
-| github.com/Asimmimx/microlink | github.com/Asimmimx/tailtiny (the old link redirects) |
+| github.com/Asimmimx/microlink | github.com/Asimmirzac/tailtiny (the old link redirects) |
 
 Unchanged: the `CONFIG_ML_*` options and `ml_*` names, so `sdkconfig` and `sdkconfig.credentials` files keep working. The keys are still stored in the NVS namespace `"microlink"`, so a device updated from v2.x keeps its Tailscale identity and doesn't need a new auth key.
 
@@ -300,7 +300,7 @@ Checked on an ESP32-C3 without PSRAM (ESP-IDF v5.3.2) on a 6-device tailnet, wit
 
 ## v2.2.0: maintained fork (2026-10-05)
 
-First release of [Asimmimx/microlink](https://github.com/Asimmimx/microlink), a maintained fork of [CamM2325/microlink](https://github.com/CamM2325/microlink) v2.1.0.
+First release of [Asimmimx/microlink](https://github.com/Asimmirzac/microlink), a maintained fork of [CamM2325/microlink](https://github.com/CamM2325/microlink) v2.1.0.
 
 Every fix below was checked on real hardware (ESP32-C3 without PSRAM, ESP-IDF v5.3.2), usually by reproducing the bug first and then measuring before and after. Each one is a separate commit. Upstream pull requests were not merged; where one existed, the bug was reproduced here and the fix written and tested independently.
 

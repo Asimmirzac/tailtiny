@@ -81,7 +81,7 @@ Then check that the chip is supported:
 ## Step 4. Get the code
 
 ```bash
-git clone https://github.com/Asimmimx/tailtiny.git
+git clone https://github.com/Asimmirzac/tailtiny.git
 cd tailtiny/examples/basic_connect
 ```
 

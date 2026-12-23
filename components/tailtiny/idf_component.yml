@@ -1,6 +1,6 @@
 version: "3.4.0"
 description: "Tailscale client for ESP32: WireGuard, DERP relay, DISCO, MagicDNS"
-url: "https://github.com/Asimmimx/tailtiny"
+url: "https://github.com/Asimmirzac/tailtiny"
 dependencies:
   idf: ">=5.3"
   wireguard_lwip:

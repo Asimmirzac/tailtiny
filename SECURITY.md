@@ -6,7 +6,7 @@ TailTiny puts devices on people's private networks, so security reports are welc
 
 Please **don't open a public issue** for a security problem. Report it privately instead:
 
-- **[Report a vulnerability](https://github.com/Asimmimx/tailtiny/security/advisories/new)** (GitHub's private vulnerability reporting). Only the maintainer sees it, and we can work on a fix and an advisory together there.
+- **[Report a vulnerability](https://github.com/Asimmirzac/tailtiny/security/advisories/new)** (GitHub's private vulnerability reporting). Only the maintainer sees it, and we can work on a fix and an advisory together there.
 
 Helpful to include: the TailTiny version or commit, the chip and ESP-IDF version, what an attacker needs (a tailnet peer? someone on the same LAN? anyone on the internet?), and steps or a packet capture that show the problem. A host test or a patch is welcome but not needed.
 
@@ -15,7 +15,7 @@ Helpful to include: the TailTiny version or commit, the chip and ESP-IDF version
 TailTiny is maintained by one person in their spare time, so these are goals, not guarantees:
 
 - A first reply within a week.
-- For a confirmed issue: a fix on `main` and a release, then a published [security advisory](https://github.com/Asimmimx/tailtiny/security/advisories) that credits you (unless you'd rather not be named).
+- For a confirmed issue: a fix on `main` and a release, then a published [security advisory](https://github.com/Asimmirzac/tailtiny/security/advisories) that credits you (unless you'd rather not be named).
 - If the problem is also in [MicroLink](https://github.com/CamM2325/microlink), the upstream project, or in the bundled [wireguard-lwip](https://github.com/smartalock/wireguard-lwip), it's reported to them as well, with your permission.
 
 ## Supported versions

@@ -1,7 +1,7 @@
 # TailTiny: Tailscale for ESP32
 
-[![Release](https://img.shields.io/github/v/release/Asimmimx/tailtiny)](https://github.com/Asimmimx/tailtiny/releases/latest)
-[![CI](https://github.com/Asimmimx/tailtiny/actions/workflows/ci.yml/badge.svg)](https://github.com/Asimmimx/tailtiny/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Asimmirzac/tailtiny)](https://github.com/Asimmirzac/tailtiny/releases/latest)
+[![CI](https://github.com/Asimmirzac/tailtiny/actions/workflows/ci.yml/badge.svg)](https://github.com/Asimmirzac/tailtiny/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/asimmirzac)
 
@@ -38,7 +38,7 @@ Using ESPHome? Have a look at [esphome-tailscale](https://github.com/Csontikka/e
 | Chip | Status | Notes |
 |---|---|---|
 | ESP32-C3 | ✅ Tested on hardware | Tested with this fork: no PSRAM, single core |
-| ESP32-S3 | 🟡 Should work | The original author's main board. PSRAM recommended. A contributor runs it on an ESP32-S3 inside their own firmware, built with ESP-IDF 6.1 ([#3](https://github.com/Asimmimx/tailtiny/issues/3), [#12](https://github.com/Asimmimx/tailtiny/pull/12)) |
+| ESP32-S3 | 🟡 Should work | The original author's main board. PSRAM recommended. A contributor runs it on an ESP32-S3 inside their own firmware, built with ESP-IDF 6.1 ([#3](https://github.com/Asimmirzac/tailtiny/issues/3), [#12](https://github.com/Asimmirzac/tailtiny/pull/12)) |
 | ESP32 | 🟡 Should work | Tested by the original author (no PSRAM) |
 | ESP32-C6 | 🟡 Should work | Builds. Single core like the C3, with more RAM |
 | ESP32-S2 | 🟠 Low RAM | Builds. RAM use not measured on an S2 yet; use a board with PSRAM (most S2 boards have it) |
@@ -47,7 +47,7 @@ Using ESPHome? Have a look at [esphome-tailscale](https://github.com/Csontikka/e
 | ESP32-H2 | ❌ No | No WiFi (Thread/Zigbee/BLE only) |
 | ESP32-P4 | ❌ No | No built-in WiFi |
 
-"Should work" means it builds with ESP-IDF v5.3.2 using this fork, but hasn't been run on hardware with this fork yet. The RAM numbers come from an ESP32-C3 with part of its memory held back to mimic a smaller chip ([details](CHANGELOG.md)). If you try one, please [open an issue](https://github.com/Asimmimx/tailtiny/issues) with the result.
+"Should work" means it builds with ESP-IDF v5.3.2 using this fork, but hasn't been run on hardware with this fork yet. The RAM numbers come from an ESP32-C3 with part of its memory held back to mimic a smaller chip ([details](CHANGELOG.md)). If you try one, please [open an issue](https://github.com/Asimmirzac/tailtiny/issues) with the result.
 
 </details>
 
@@ -78,7 +78,7 @@ Run the commands below in the **ESP-IDF terminal** that the installer sets up.
 ### 2. Download TailTiny
 
 ```bash
-git clone https://github.com/Asimmimx/tailtiny.git
+git clone https://github.com/Asimmirzac/tailtiny.git
 cd tailtiny/examples/basic_connect
 ```
 
@@ -174,7 +174,7 @@ No auth key to put in the firmware? Leave `auth_key` empty and set `login_url_cb
 
 ## What this fork fixes
 
-Compared with MicroLink v2.1.0, the version TailTiny was forked from (latest TailTiny release: [v3.4.0](https://github.com/Asimmimx/tailtiny/releases/tag/v3.4.0)). MicroLink v2.3.0 has since fixed many of the same problems, some of them with TailTiny's fixes. Unless an item says otherwise, it was checked on an ESP32-C3 without PSRAM, and the numbers are from there:
+Compared with MicroLink v2.1.0, the version TailTiny was forked from (latest TailTiny release: [v3.4.0](https://github.com/Asimmirzac/tailtiny/releases/tag/v3.4.0)). MicroLink v2.3.0 has since fixed many of the same problems, some of them with TailTiny's fixes. Unless an item says otherwise, it was checked on an ESP32-C3 without PSRAM, and the numbers are from there:
 
 - **Security fixes from MicroLink's and other forks' audits (v3.3.0).** A forged WireGuard cookie reply or DISCO pong could redirect a peer's traffic; a tailnet peer could crash the device by naming a tailnet address as its endpoint; anyone who could send to the device's UDP port could keep it busy with DISCO key derivations or set the public address it advertises through a fake STUN reply. The optional config web UI now needs a password and only answers on the tailnet address. Details: [CHANGELOG](CHANGELOG.md#v330-2026-11-19).
 
@@ -189,10 +189,10 @@ Compared with MicroLink v2.1.0, the version TailTiny was forked from (latest Tai
 - **Quieter background traffic:** no flood of `DISCO PONG unmatched` warnings, and endpoints go to the control server only when they change.
 - **DERP keeps reconnecting and no longer leaks memory** ([#37](https://github.com/CamM2325/microlink/pull/37)).
 - **Correct peer online status** ([#24](https://github.com/CamM2325/microlink/pull/24)), plus fixes for [#34](https://github.com/CamM2325/microlink/issues/34), [#36](https://github.com/CamM2325/microlink/issues/36) and [#39](https://github.com/CamM2325/microlink/pull/39).
-- **WireGuard keys are no longer used by two tasks at once.** A keepalive and a data packet could get the same nonce under the same key ([#1](https://github.com/Asimmimx/tailtiny/issues/1)). Checked on an ESP32-S3: 38 minutes of two-way traffic with no stall.
+- **WireGuard keys are no longer used by two tasks at once.** A keepalive and a data packet could get the same nonce under the same key ([#1](https://github.com/Asimmirzac/tailtiny/issues/1)). Checked on an ESP32-S3: 38 minutes of two-way traffic with no stall.
 - **The DERP relay's certificate is checked.** Before, anyone on the network path could pose as the relay. It's on by default (`CONFIG_ML_DERP_VERIFY_CERT`) and adds about 70 KB of flash. Checked on an ESP32-S3 against Tailscale's relays.
 - **Builds with ESP-IDF 6** (cJSON from the registry, the driver split, GCC 15, Mbed TLS 4). Checked on an ESP32-S3 built with ESP-IDF 6.1.
-- **Automatic light sleep works with TailTiny running.** On an ESP32-S3 idle on the tailnet, time in light sleep went from 0% to about 12% ([#12](https://github.com/Asimmimx/tailtiny/pull/12)), and to about 33% with the coord and net_io waits in v3.2.0 ([#13](https://github.com/Asimmimx/tailtiny/pull/13)). Your project turns it on ([how](docs/REFERENCE.md#power-saving-automatic-light-sleep)); the examples don't.
+- **Automatic light sleep works with TailTiny running.** On an ESP32-S3 idle on the tailnet, time in light sleep went from 0% to about 12% ([#12](https://github.com/Asimmirzac/tailtiny/pull/12)), and to about 33% with the coord and net_io waits in v3.2.0 ([#13](https://github.com/Asimmirzac/tailtiny/pull/13)). Your project turns it on ([how](docs/REFERENCE.md#power-saving-automatic-light-sleep)); the examples don't.
 - **No more one-way tunnel to peers behind CGNAT** ([#18](https://github.com/CamM2325/microlink/issues/18), [#41](https://github.com/CamM2325/microlink/issues/41)). Replies went to an address the peer had advertised but couldn't be reached on; they now go over DERP until a direct path is confirmed. With direct UDP blocked and the peer sending first, 40 of 40 echoes came back, against none before.
 - **Removed peers go away.** Removals and small peer updates from the control server were never applied (they name peers by NodeID), so deleted nodes kept peer slots, also across reboots through the NVS cache.
 - **WireGuard handshakes behave like wireguard-go:** an unanswered one is dropped after 90 s instead of retried every 5 s forever, outgoing traffic starts one, a session that stops answering is renewed after 15 s, and a reboot without SNTP isn't refused as a replay any more.
@@ -227,7 +227,7 @@ More in the [full reference](docs/REFERENCE.md#troubleshooting).
 
 ## Support
 
-The most useful help is a report: an [issue](https://github.com/Asimmimx/tailtiny/issues) with your chip and what happened, especially from boards not tested yet (ESP32-C6, S3, classic ESP32). If TailTiny saved you an afternoon and you'd like to say thanks, you can [buy me a coffee](https://buymeacoffee.com/asimmirzac). It's free and MIT-licensed either way.
+The most useful help is a report: an [issue](https://github.com/Asimmirzac/tailtiny/issues) with your chip and what happened, especially from boards not tested yet (ESP32-C6, S3, classic ESP32). If TailTiny saved you an afternoon and you'd like to say thanks, you can [buy me a coffee](https://buymeacoffee.com/asimmirzac). It's free and MIT-licensed either way.
 
 ## Credits & license
 
